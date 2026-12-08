@@ -1,0 +1,100 @@
+#if canImport(AlarmKit)
+import Foundation
+import SwiftUI
+import AlarmKit
+import AppIntents
+import ActivityKit
+
+@available(iOS 26.0, *)
+struct RiseAlarmMetadata: AlarmMetadata {
+    var alarmID: String = ""
+}
+
+/// Runs when the user taps the alarm's button on the Lock Screen / Dynamic Island.
+/// It opens Rise so the wake-up mission can start.
+@available(iOS 26.0, *)
+struct OpenMissionIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Start Wake-Up Mission"
+    static var description = IntentDescription("Opens Rise to finish your wake-up mission.")
+    static var openAppWhenRun: Bool = true
+    static var isDiscoverable: Bool = false
+
+    @Parameter(title: "Event ID")
+    var eventID: String
+
+    @Parameter(title: "Alarm ID")
+    var alarmID: String
+
+    init() {}
+
+    init(eventID: String, alarmID: String) {
+        self.eventID = eventID
+        self.alarmID = alarmID
+    }
+
+    func perform() async throws -> some IntentResult {
+        let e = eventID
+        let a = alarmID
+        await MainActor.run {
+            AppRouter.shared.handleFired(eventID: e, alarmID: a)
+        }
+        return .result()
+    }
+}
+
+@available(iOS 26.0, *)
+@MainActor
+enum AlarmKitBridge {
+    static var isAuthorized: Bool {
+        AlarmManager.shared.authorizationState == .authorized
+    }
+
+    static func requestAuthorization() async -> Bool {
+        do {
+            let state = try await AlarmManager.shared.requestAuthorization()
+            return state == .authorized
+        } catch {
+            return false
+        }
+    }
+
+    static func schedule(_ e: FireEvent, title: String, soundFile: String, tint: Color) async throws {
+        let stopButton = AlarmButton(text: "Wake Up", textColor: .white, systemImageName: "sun.max.fill")
+        let alert = AlarmPresentation.Alert(title: "\(title)", stopButton: stopButton)
+        let attributes = AlarmAttributes<RiseAlarmMetadata>(
+            presentation: AlarmPresentation(alert: alert),
+            metadata: RiseAlarmMetadata(alarmID: e.alarmID.uuidString),
+            tintColor: tint)
+        let config = AlarmManager.AlarmConfiguration<RiseAlarmMetadata>(
+            countdownDuration: nil,
+            schedule: .fixed(e.date),
+            attributes: attributes,
+            stopIntent: OpenMissionIntent(eventID: e.id.uuidString, alarmID: e.alarmID.uuidString),
+            secondaryIntent: nil,
+            sound: .named(soundFile))
+        _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
+    }
+
+    static func cancelAll() {
+        guard let alarms = try? AlarmManager.shared.alarms else { return }
+        for a in alarms {
+            try? AlarmManager.shared.cancel(id: a.id)
+        }
+    }
+
+    static func stop(_ id: UUID) {
+        try? AlarmManager.shared.stop(id: id)
+    }
+
+    /// While Rise is open, an alerting system alarm switches straight to the in-app mission screen.
+    static func observeAlerts(_ handler: @escaping @MainActor (UUID) -> Void) {
+        Task {
+            for await alarms in AlarmManager.shared.alarmUpdates {
+                for a in alarms where a.state == .alerting {
+                    await handler(a.id)
+                }
+            }
+        }
+    }
+}
+#endif

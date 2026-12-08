@@ -1,0 +1,6 @@
+build/
+*.xcodeproj/
+Rise/Info.plist
+.DS_Store
+Payload/
+*.ipa

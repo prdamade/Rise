@@ -1,0 +1,41 @@
+name: Rise
+options:
+  bundleIdPrefix: com.rise
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+targets:
+  Rise:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: Rise
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rise.alarm
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Rise/Info.plist
+      properties:
+        CFBundleDisplayName: Rise
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSAlarmKitUsageDescription: "Rise schedules real alarms that ring even in Silent mode and Focus, so you actually wake up."
+        NSCameraUsageDescription: "The camera is used for Photo and Barcode wake-up missions. Photos never leave your phone."
+        NSMotionUsageDescription: "Motion data counts shakes, steps and squats for wake-up missions."
+        NSHealthShareUsageDescription: "Rise reads your sleep data to show sleep history and estimate smart wake-up times."
+        NSHealthUpdateUsageDescription: "Rise saves the sleep sessions you track to Apple Health."
+        NSLocationWhenInUseUsageDescription: "Your approximate location is used only to show the morning weather."
