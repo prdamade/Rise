@@ -3,7 +3,6 @@ import AVFoundation
 
 // Render with the same generator as the iOS audio node, without audio hardware.
 let original = ["white", "pink", "brown", "rain", "ocean", "fan"]
-let additions: [SleepSound] = [.creek, .wind, .storm, .crickets, .fireplace, .train, .chimes, .keys, .drift]
 let sounds = SleepSound.allCases
 precondition(original.allSatisfy { SleepSound(rawValue: $0) != nil })
 precondition(Set(sounds.map(\.title)).count == sounds.count)
@@ -57,7 +56,7 @@ if CommandLine.arguments.count > 1 {
         AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
         AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
     ])
-    for sound in additions {
+    for sound in sounds {
         let samples = render(sound, rate: 44100, seconds: 8)
         let count = AVAudioFrameCount(samples.count)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
