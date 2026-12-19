@@ -37,6 +37,8 @@ struct SoundPickerView: View {
                 Text(message ?? "Import from Files. For the lock-screen alarm, iOS plays .wav, .caf or .aiff files up to 30 seconds. Longer sounds play in full inside Rise.")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(SkyBackground())
         .navigationTitle("Sound")
         .onDisappear { audio.stopPreview() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in

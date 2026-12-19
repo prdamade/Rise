@@ -265,11 +265,26 @@ final class SleepSession {
     var duration: TimeInterval { (end ?? Date()).timeIntervalSince(start) }
 }
 
+/// A checkpointed stretch of sleep-sound playback, including background audio.
+@Model
+final class ListeningSession {
+    var id: UUID = UUID()
+    var sound: String = ""
+    var start: Date = Date()
+    var end: Date = Date()
+
+    init(sound: String, start: Date, end: Date) {
+        self.sound = sound
+        self.start = start
+        self.end = end
+    }
+}
+
 // MARK: - Container
 
 enum Persistence {
     @MainActor static let container: ModelContainer = {
-        let schema = Schema([Alarm.self, WakeRecord.self, SleepSession.self])
+        let schema = Schema([Alarm.self, WakeRecord.self, SleepSession.self, ListeningSession.self])
         do {
             return try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema))
         } catch {

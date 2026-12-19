@@ -9,12 +9,15 @@ A free iOS alarm clock with wake-up missions. No ads, subscriptions, accounts or
 - **9 missions**, chainable up to 5: Math, Shake, Typing, Memory, Steps, Squats, Puzzle, Barcode/QR, Photo
 - **Anti-cheat:** if you leave the app mid-mission, the alarm rings again about 2.5 minutes later
 - **Escape hatch:** a broken camera or sensor mission can be swapped for 5 hard math problems after 2 minutes
-- **18 built-in sounds** (all synthesized, original) + import your own, previews, favorites, gradual volume, vibration
+- **19 built-in sounds including Air Raid** (all synthesized, original) + import your own, previews, favorites, gradual volume, vibration
 - **Snooze:** length and limit per alarm
 - **Smart wake-up:** rings gently at an *estimated* end of a 90-minute sleep cycle in your window
 - **Sleep:** tracking, schedule, goal, bedtime + wind-down reminders, weekly/monthly reports, consistency score, history, Apple Health import/export
 - **Sleep sounds:** white, pink, brown noise, rain, ocean, fan, generated live with a fade-out timer
 - **Stats:** streaks, success rate, average wake time, weekly/monthly consistency, mission times, charts, 12 achievements, alarm history
+- **Rise Wrapped** in Stats shows wake-ups, sleep, snoozed alarms, snooze taps, sleep sound playback, and first-time badge unlocks. Swipe through the current year or revisit previous years. January highlights last year when available. Share a summary image without names or alarm labels.
+- **Sleep sound history** starts with this update. Rise saves listening time on device every 30 seconds during playback and when it stops. JSON backups include listening history and older backups still work.
+- **Backgrounds** in Settings → Appearance include Ember dunes, Blue hour, Northern lights, Alpine rose, a time-of-day mode and a plain option.
 - **Settings:** light/dark/system, 6 accent themes, greetings by name, daily quotes, free weather (Open-Meteo), haptics, accessibility, JSON backup/restore
 
 ## Build (no Mac needed)

@@ -39,7 +39,7 @@ struct SleepView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(SkyBackground())
             .navigationTitle("Sleep")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -281,6 +281,8 @@ struct SleepHistoryView: View {
                 try? context.save()
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(SkyBackground())
         .navigationTitle("Sleep History")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -304,6 +306,8 @@ struct AddSleepSheet: View {
                 DatePicker("Woke up", selection: $end, in: start...)
                 LabeledContent("Duration", value: end.timeIntervalSince(start).hoursMinutes)
             }
+            .scrollContentBackground(.hidden)
+            .background(SkyBackground())
             .navigationTitle("Add Sleep")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -391,6 +395,8 @@ struct SleepScheduleView: View {
                 Text("Optional. Rise reads sleep from Health (e.g. from an Apple Watch) and saves nights you track. Health access may not work on sideloaded builds signed with a free Apple ID.")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(SkyBackground())
         .navigationTitle("Sleep Schedule")
         .onChange(of: reminder) { _, _ in SleepReminders.update() }
         .onChange(of: windDown) { _, _ in SleepReminders.update() }

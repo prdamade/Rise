@@ -19,6 +19,11 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
+      - name: Test Rise Wrapped calculations
+        run: |
+          swiftc Rise/Services/YearInReview.swift Tests/main.swift -o "$RUNNER_TEMP/recap"
+          "$RUNNER_TEMP/recap"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -38,8 +43,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|warning: .*AlarmKit|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphoneos/Rise.app
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*AlarmKit|BUILD (SUCCEEDED|FAILED)"
+          test -x build/Build/Products/Release-iphoneos/Rise.app/Rise
+          test -s build/Build/Products/Release-iphoneos/Rise.app/airraid.wav
 
       - name: Upload build log on failure
         if: failure()

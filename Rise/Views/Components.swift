@@ -46,26 +46,6 @@ struct StatTile: View {
     }
 }
 
-/// Soft time-of-day background.
-struct SkyBackground: View {
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let h = Calendar.current.component(.hour, from: Date())
-        let top: Color = {
-            switch h {
-            case 5..<10: return Color(red: 1.0, green: 0.78, blue: 0.55)
-            case 10..<17: return Color(red: 0.62, green: 0.80, blue: 1.0)
-            case 17..<21: return Color(red: 0.98, green: 0.56, blue: 0.52)
-            default: return Color(red: 0.22, green: 0.22, blue: 0.48)
-            }
-        }()
-        LinearGradient(colors: [top.opacity(scheme == .dark ? 0.28 : 0.45), Color(.systemGroupedBackground)],
-                       startPoint: .top, endPoint: .center)
-            .ignoresSafeArea()
-    }
-}
-
 struct WeekdayPicker: View {
     @Binding var days: [Int]
     private let symbols = Calendar.current.veryShortWeekdaySymbols   // index 0 = Sunday

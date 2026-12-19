@@ -3,6 +3,7 @@ import UIKit
 
 enum Keys {
     static let appearance = "appearance"            // 0 system, 1 light, 2 dark
+    static let background = "landscape"
     static let accent = "accent"
     static let haptics = "haptics"
     static let userName = "userName"

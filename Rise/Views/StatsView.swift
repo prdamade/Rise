@@ -5,7 +5,23 @@ import Charts
 struct StatsView: View {
     @Query(sort: \WakeRecord.scheduledAt, order: .reverse) private var allRecords: [WakeRecord]
     @Query private var sleeps: [SleepSession]
+    @Query private var listening: [ListeningSession]
     @State private var range = 7
+
+    private var history: RiseHistory {
+        RiseHistory(
+            wakes: allRecords.map {
+                .init(scheduled: $0.scheduledAt, dismissed: $0.dismissedAt, won: $0.succeeded,
+                      snoozes: $0.snoozeCount, missionSeconds: $0.missionSeconds, missions: $0.missionTypes)
+            },
+            sleep: sleeps.compactMap { session in
+                guard let end = session.end else { return nil }
+                return .init(start: session.start, end: end)
+            },
+            listening: listening.map { .init(start: $0.start, end: $0.end, sound: $0.sound) },
+            missionCount: MissionType.allCases.count
+        )
+    }
 
     private var records: [WakeRecord] {
         guard range > 0 else { return allRecords }
@@ -61,9 +77,11 @@ struct StatsView: View {
     }
 
     var body: some View {
+        let snapshot = history
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    WrappedLink(history: snapshot)
                     Picker("Range", selection: $range) {
                         Text("Week").tag(7)
                         Text("Month").tag(30)
@@ -88,7 +106,7 @@ struct StatsView: View {
 
                     wakeChart
                     missionChart
-                    achievements
+                    achievements(snapshot.badges)
 
                     NavigationLink { AlarmHistoryView() } label: {
                         Card {
@@ -104,7 +122,8 @@ struct StatsView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(SkyBackground())
+            .onAppear { NoiseEngine.shared.checkpoint() }
             .navigationTitle("Stats")
         }
     }
@@ -206,37 +225,7 @@ struct StatsView: View {
 
     // MARK: Achievements
 
-    private struct Badge: Identifiable {
-        let id: String
-        let title: String
-        let detail: String
-        let icon: String
-        let unlocked: Bool
-    }
-
-    private var badges: [Badge] {
-        let wins = allRecords.filter(\.succeeded)
-        let usedTypes = Set(wins.flatMap(\.missionTypes))
-        let early = wins.contains { r in (r.dismissedAt.map { Calendar.current.component(.hour, from: $0) } ?? 12) < 6 }
-        let fast = wins.contains { $0.missionSeconds > 0 && $0.missionSeconds < 30 }
-        let noSnooze = wins.filter { $0.snoozeCount == 0 }.count
-        return [
-            Badge(id: "first", title: "First Light", detail: "Finish your first alarm", icon: "sunrise.fill", unlocked: wins.count >= 1),
-            Badge(id: "s3", title: "Warming Up", detail: "3 wake-ups in a row", icon: "flame", unlocked: longestStreak >= 3),
-            Badge(id: "s7", title: "On Fire", detail: "7 in a row", icon: "flame.fill", unlocked: longestStreak >= 7),
-            Badge(id: "s30", title: "Unstoppable", detail: "30 in a row", icon: "bolt.fill", unlocked: longestStreak >= 30),
-            Badge(id: "w50", title: "Half Century", detail: "50 wake-ups", icon: "50.circle.fill", unlocked: wins.count >= 50),
-            Badge(id: "w100", title: "Centurion", detail: "100 wake-ups", icon: "star.circle.fill", unlocked: wins.count >= 100),
-            Badge(id: "early", title: "Early Bird", detail: "Up before 6 AM", icon: "bird.fill", unlocked: early),
-            Badge(id: "fast", title: "Quick Draw", detail: "Mission under 30s", icon: "hare.fill", unlocked: fast),
-            Badge(id: "nosnooze", title: "No Snooze Club", detail: "10 wake-ups without snoozing", icon: "hand.raised.fill", unlocked: noSnooze >= 10),
-            Badge(id: "variety", title: "Explorer", detail: "Complete 5 mission types", icon: "map.fill", unlocked: usedTypes.count >= 5),
-            Badge(id: "sleep", title: "Well Rested", detail: "Log 7 nights of sleep", icon: "bed.double.fill", unlocked: sleeps.filter { $0.end != nil }.count >= 7),
-            Badge(id: "all", title: "Completionist", detail: "Complete all 9 mission types", icon: "crown.fill", unlocked: usedTypes.count >= MissionType.allCases.count),
-        ]
-    }
-
-    private var achievements: some View {
+    private func achievements(_ badges: [RiseHistory.Badge]) -> some View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -305,6 +294,8 @@ struct AlarmHistoryView: View {
                 try? context.save()
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(SkyBackground())
         .navigationTitle("Alarm History")
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import SwiftData
 
 /// Generates sleep sounds live (no audio files needed) and runs a sleep timer.
 @MainActor
@@ -42,7 +43,46 @@ final class NoiseEngine: ObservableObject {
     private let generator = NoiseGenerator()
     private var stopTask: Task<Void, Never>?
 
+    private var session: ListeningSession?
+    private var checkpointTask: Task<Void, Never>?
+    private var interruptionObserver: NSObjectProtocol?
+
+    private init() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  value == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in self?.stop() }
+        }
+    }
+
+    // Persist elapsed time only. A force quit can lose at most the last checkpoint
+    // interval during normal playback and never adds time until the next launch.
+    func checkpoint(at now: Date = Date()) {
+        guard let session else { return }
+        let end = min(now, timerEnd ?? now)
+        guard end > session.end else { return }
+        session.end = end
+        try? Persistence.context.save()
+    }
+
+    private func beginListening(_ kind: Kind, at now: Date) {
+        let entry = ListeningSession(sound: kind.rawValue, start: now, end: now)
+        Persistence.context.insert(entry)
+        session = entry
+        checkpointTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard let self else { return }
+                guard self.engine.isRunning else { self.stop(); return }
+                self.checkpoint()
+            }
+        }
+    }
+
     func play(_ kind: Kind, minutes: Int?) {
+        if playing != nil { stop() }
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? s.setActive(true)
@@ -59,13 +99,16 @@ final class NoiseEngine: ObservableObject {
             node = n
         }
         engine.mainMixerNode.outputVolume = volume
-        if !engine.isRunning { try? engine.start() }
+        do { try engine.start() } catch { return }
+        guard engine.isRunning else { return }
         playing = kind
+        beginListening(kind, at: Date())
         setTimer(minutes)
     }
 
     func setTimer(_ minutes: Int?) {
         stopTask?.cancel()
+        engine.mainMixerNode.outputVolume = volume
         guard let m = minutes, m > 0 else { timerEnd = nil; return }
         let end = Date().addingTimeInterval(Double(m) * 60)
         timerEnd = end
@@ -75,16 +118,21 @@ final class NoiseEngine: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             // 20 second fade-out.
             let startVol = self.volume
-            for i in 0...40 {
+            for i in 0..<40 {
                 guard !Task.isCancelled else { return }
                 self.engine.mainMixerNode.outputVolume = startVol * Float(40 - i) / 40
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
+            guard !Task.isCancelled else { return }
             self.stop()
         }
     }
 
     func stop() {
+        checkpoint()
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        session = nil
         stopTask?.cancel()
         stopTask = nil
         engine.stop()

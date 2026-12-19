@@ -49,6 +49,7 @@ enum SoundLibrary {
         s("pulse", "Pulse", .electronic),
         s("arcade", "Arcade", .electronic),
         s("synth", "Synth Rise", .electronic),
+        s("airraid", "Air Raid", .loud),
         s("siren", "Siren", .loud),
         s("klaxon", "Klaxon", .loud),
         s("fire", "Fire Drill", .loud),

@@ -93,6 +93,7 @@ struct RootView: View {
                 .interactiveDismissDisabled()
         }
         .onChange(of: phase) { _, p in
+            NoiseEngine.shared.checkpoint()
             if p == .active {
                 Task {
                     await AlarmEngine.shared.refreshPermissions()

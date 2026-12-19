@@ -50,11 +50,14 @@ struct BackupFile: Codable {
     }
     struct S: Codable { var id: UUID; var start: Date; var end: Date?; var source: String }
 
-    var version = 1
+    struct Listening: Codable { var id: UUID; var sound: String; var start: Date; var end: Date }
+
+    var version = 2
     var exportedAt = Date()
     var alarms: [A]
     var wakes: [W]
     var sleep: [S]
+    var listening: [Listening]? // Absent in version 1 backups.
 }
 
 @MainActor
@@ -64,6 +67,8 @@ enum BackupService {
         let alarms = (try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []
         let wakes = (try? ctx.fetch(FetchDescriptor<WakeRecord>())) ?? []
         let sleep = (try? ctx.fetch(FetchDescriptor<SleepSession>())) ?? []
+        NoiseEngine.shared.checkpoint()
+        let listening = try ctx.fetch(FetchDescriptor<ListeningSession>())
         let file = BackupFile(
             alarms: alarms.map { BackupFile.A(id: $0.id, hour: $0.hour, minute: $0.minute, label: $0.label, isEnabled: $0.isEnabled,
                                        repeatDays: $0.repeatDays, soundID: $0.soundID, volume: $0.volume,
@@ -74,7 +79,8 @@ enum BackupService {
             wakes: wakes.map { BackupFile.W(id: $0.id, alarmID: $0.alarmID, label: $0.label, scheduledAt: $0.scheduledAt,
                                      dismissedAt: $0.dismissedAt, succeeded: $0.succeeded, snoozeCount: $0.snoozeCount,
                                      missionSeconds: $0.missionSeconds, missionTypes: $0.missionTypes) },
-            sleep: sleep.map { BackupFile.S(id: $0.id, start: $0.start, end: $0.end, source: $0.source) })
+            sleep: sleep.map { BackupFile.S(id: $0.id, start: $0.start, end: $0.end, source: $0.source) },
+            listening: listening.map { BackupFile.Listening(id: $0.id, sound: $0.sound, start: $0.start, end: $0.end) })
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         enc.dateEncodingStrategy = .iso8601
@@ -94,6 +100,8 @@ enum BackupService {
         let haveA = Set(((try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []).map(\.id))
         let haveW = Set(((try? ctx.fetch(FetchDescriptor<WakeRecord>())) ?? []).map(\.id))
         let haveS = Set(((try? ctx.fetch(FetchDescriptor<SleepSession>())) ?? []).map(\.id))
+        let existing = try ctx.fetch(FetchDescriptor<ListeningSession>())
+        var byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var n = 0
         for b in file.alarms where !haveA.contains(b.id) {
             let a = Alarm()
@@ -116,12 +124,26 @@ enum BackupService {
             x.id = s.id
             ctx.insert(x); n += 1
         }
+        for entry in file.listening ?? [] where entry.end > entry.start && entry.end <= Date() {
+            guard NoiseEngine.Kind(rawValue: entry.sound) != nil else { continue }
+            if let saved = byID[entry.id] {
+                if saved.end < entry.end { saved.end = entry.end; n += 1 }
+            } else {
+                let row = ListeningSession(sound: entry.sound, start: entry.start, end: entry.end)
+                row.id = entry.id
+                ctx.insert(row)
+                byID[row.id] = row
+                n += 1
+            }
+        }
         try ctx.save()
         return "Restored \(n) item\(n == 1 ? "" : "s")."
     }
 
     static func deleteEverything() {
         let ctx = Persistence.context
+        NoiseEngine.shared.stop()
+        try? ctx.delete(model: ListeningSession.self)
         try? ctx.delete(model: Alarm.self)
         try? ctx.delete(model: WakeRecord.self)
         try? ctx.delete(model: SleepSession.self)

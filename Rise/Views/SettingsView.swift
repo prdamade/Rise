@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var engine: AlarmEngine
     @AppStorage(Keys.appearance) private var appearance = 0
+    @AppStorage(Keys.background) private var backgroundScene = Landscape.automatic
     @AppStorage(Keys.accent) private var accent = AccentTheme.sunrise.rawValue
     @AppStorage(Keys.haptics) private var haptics = true
     @AppStorage(Keys.userName) private var name = ""
@@ -66,6 +67,11 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.vertical, 6)
+                    NavigationLink {
+                        BackgroundPicker()
+                    } label: {
+                        LabeledContent("Background", value: backgroundScene.rawValue)
+                    }
                 }
 
                 Section("Personalization") {
@@ -133,6 +139,8 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(SkyBackground())
             .navigationTitle("Settings")
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 if case .success(let url) = result {
@@ -140,7 +148,7 @@ struct SettingsView: View {
                     catch { dataMessage = "Couldn't read that backup: \(error.localizedDescription)" }
                 }
             }
-            .confirmationDialog("Delete all alarms, history and sleep data?", isPresented: $confirmWipe, titleVisibility: .visible) {
+            .confirmationDialog("Delete all alarms, sleep and listening history?", isPresented: $confirmWipe, titleVisibility: .visible) {
                 Button("Delete Everything", role: .destructive) {
                     BackupService.deleteEverything()
                     refreshSchedule()

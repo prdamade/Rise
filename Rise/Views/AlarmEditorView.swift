@@ -149,6 +149,8 @@ struct AlarmEditorView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(SkyBackground())
             .navigationTitle(alarm == nil ? "New Alarm" : "Edit Alarm")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -278,7 +280,7 @@ struct MissionPickerView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(SkyBackground())
             .navigationTitle("Choose a Mission")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -341,6 +343,8 @@ struct MissionConfigView: View {
                     .disabled(!config.isReady)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(SkyBackground())
         .navigationTitle(config.type.title)
         .sheet(isPresented: $registeringCode) {
             RegisterCodeSheet { config.codeValue = $0 }
