@@ -125,7 +125,7 @@ enum BackupService {
             ctx.insert(x); n += 1
         }
         for entry in file.listening ?? [] where entry.end > entry.start && entry.end <= Date() {
-            guard NoiseEngine.Kind(rawValue: entry.sound) != nil else { continue }
+            guard SleepSound(rawValue: entry.sound) != nil else { continue }
             if let saved = byID[entry.id] {
                 if saved.end < entry.end { saved.end = entry.end; n += 1 }
             } else {

@@ -13,7 +13,7 @@ A free iOS alarm clock with wake-up missions. No ads, subscriptions, accounts or
 - **Snooze:** length and limit per alarm
 - **Smart wake-up:** rings gently at an *estimated* end of a 90-minute sleep cycle in your window
 - **Sleep:** tracking, schedule, goal, bedtime + wind-down reminders, weekly/monthly reports, consistency score, history, Apple Health import/export
-- **Sleep sounds:** white, pink, brown noise, rain, ocean, fan, generated live with a fade-out timer
+- **15 sleep sounds** play offline with a fade-out timer. Choose White Noise, Pink Noise, Brown Noise, Rain, Ocean, Creek, Wind, Thunder, Crickets, Fan, Fireplace, Night Train, Chimes, Soft Keys or Drift. Tap the selected sound to stop it.
 - **Stats:** streaks, success rate, average wake time, weekly/monthly consistency, mission times, charts, 12 achievements, alarm history
 - **Rise Wrapped** in Stats shows wake-ups, sleep, snoozed alarms, snooze taps, sleep sound playback, and first-time badge unlocks. Swipe through the current year or revisit previous years. January highlights last year when available. Share a summary image without names or alarm labels.
 - **Sleep sound history** starts with this update. Rise saves listening time on device every 30 seconds during playback and when it stops. JSON backups include listening history and older backups still work.

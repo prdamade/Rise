@@ -24,6 +24,17 @@ jobs:
           swiftc Rise/Services/YearInReview.swift Tests/main.swift -o "$RUNNER_TEMP/recap"
           "$RUNNER_TEMP/recap"
 
+      - name: Test sleep sounds and render preview
+        run: |
+          swiftc -O Rise/Services/NoiseGenerator.swift Rise/Services/YearInReview.swift Tests/SleepSounds/main.swift -o "$RUNNER_TEMP/sounds"
+          "$RUNNER_TEMP/sounds" "$RUNNER_TEMP/Sleep Sounds.wav"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sleep-sounds-preview
+          path: ${{ runner.temp }}/Sleep Sounds.wav
+          if-no-files-found: error
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

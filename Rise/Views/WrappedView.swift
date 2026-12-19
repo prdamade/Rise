@@ -167,7 +167,7 @@ private struct WrappedView: View {
                                 "You hit snooze \(recap.snoozes) \(recap.snoozes == 1 ? "time" : "times") across \(recap.alarmCount) recorded alarms.")
                     case 3:
                         headline("waveform", "Your wind-down mix", recap.soundTime.recapDuration, "of sleep sounds")
-                        if let id = recap.favorite, let sound = NoiseEngine.Kind(rawValue: id) {
+                        if let id = recap.favorite, let sound = SleepSound(rawValue: id) {
                             Label("\(sound.title) was your favorite at \(recap.favoriteTime.recapDuration).", systemImage: sound.icon)
                         } else {
                             Text("No listening time recorded. Sleep sound history starts with this update.")

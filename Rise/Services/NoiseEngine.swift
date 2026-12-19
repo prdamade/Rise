@@ -7,32 +7,7 @@ import SwiftData
 final class NoiseEngine: ObservableObject {
     static let shared = NoiseEngine()
 
-    enum Kind: String, CaseIterable, Identifiable {
-        case white, pink, brown, rain, ocean, fan
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .white: return "White Noise"
-            case .pink: return "Pink Noise"
-            case .brown: return "Brown Noise"
-            case .rain: return "Rain"
-            case .ocean: return "Ocean"
-            case .fan: return "Fan"
-            }
-        }
-        var icon: String {
-            switch self {
-            case .white: return "waveform"
-            case .pink: return "waveform.path"
-            case .brown: return "water.waves"
-            case .rain: return "cloud.rain.fill"
-            case .ocean: return "beach.umbrella.fill"
-            case .fan: return "fan.fill"
-            }
-        }
-    }
-
-    @Published private(set) var playing: Kind?
+    @Published private(set) var playing: SleepSound?
     @Published private(set) var timerEnd: Date?
     @Published var volume: Float = 0.6 {
         didSet { engine.mainMixerNode.outputVolume = volume }
@@ -40,7 +15,6 @@ final class NoiseEngine: ObservableObject {
 
     private let engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
-    private let generator = NoiseGenerator()
     private var stopTask: Task<Void, Never>?
 
     private var session: ListeningSession?
@@ -67,7 +41,7 @@ final class NoiseEngine: ObservableObject {
         try? Persistence.context.save()
     }
 
-    private func beginListening(_ kind: Kind, at now: Date) {
+    private func beginListening(_ kind: SleepSound, at now: Date) {
         let entry = ListeningSession(sound: kind.rawValue, start: now, end: now)
         Persistence.context.insert(entry)
         session = entry
@@ -81,26 +55,23 @@ final class NoiseEngine: ObservableObject {
         }
     }
 
-    func play(_ kind: Kind, minutes: Int?) {
+    func play(_ kind: SleepSound, minutes: Int?) {
         if playing != nil { stop() }
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? s.setActive(true)
 
-        generator.kind = kind.rawValue
-        if node == nil {
-            let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
-            let rate = sr > 0 ? sr : 44_100
-            generator.sampleRate = rate
-            let n = NoiseEngine.makeNode(generator)
-            let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)
-            engine.attach(n)
-            engine.connect(n, to: engine.mainMixerNode, format: fmt)
-            node = n
-        }
+        // A fresh source isolates filter state and envelopes when switching sounds.
+        let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let rate = sr > 0 ? sr : 44_100
+        let n = NoiseEngine.makeNode(NoiseGenerator(kind, sampleRate: rate))
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)
+        engine.attach(n)
+        engine.connect(n, to: engine.mainMixerNode, format: fmt)
+        node = n
         engine.mainMixerNode.outputVolume = volume
-        do { try engine.start() } catch { return }
-        guard engine.isRunning else { return }
+        do { try engine.start() } catch { stop(); return }
+        guard engine.isRunning else { stop(); return }
         playing = kind
         beginListening(kind, at: Date())
         setTimer(minutes)
@@ -136,6 +107,8 @@ final class NoiseEngine: ObservableObject {
         stopTask?.cancel()
         stopTask = nil
         engine.stop()
+        if let node { engine.detach(node) }
+        node = nil
         engine.mainMixerNode.outputVolume = volume
         playing = nil
         timerEnd = nil
@@ -153,70 +126,6 @@ final class NoiseEngine: ObservableObject {
                 }
             }
             return noErr
-        }
-    }
-}
-
-/// Noise synthesis. Only touched from the audio thread after setup.
-final class NoiseGenerator: @unchecked Sendable {
-    var kind: String = "white"
-    var sampleRate: Double = 44_100
-
-    private var b0: Float = 0, b1: Float = 0, b2: Float = 0, b3: Float = 0, b4: Float = 0, b5: Float = 0, b6: Float = 0
-    private var brown: Float = 0
-    private var t: Double = 0
-    private var drop: Float = 0
-    private var lp: Float = 0
-    private var seed: UInt32 = 22_222
-
-    private func white() -> Float {
-        // xorshift: fast and allocation-free for the audio thread
-        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5
-        return Float(seed) / Float(UInt32.max) * 2 - 1
-    }
-
-    private func pink(_ w: Float) -> Float {
-        b0 = 0.99886 * b0 + w * 0.0555179
-        b1 = 0.99332 * b1 + w * 0.0750759
-        b2 = 0.96900 * b2 + w * 0.1538520
-        b3 = 0.86650 * b3 + w * 0.3104856
-        b4 = 0.55000 * b4 + w * 0.5329522
-        b5 = -0.7616 * b5 - w * 0.0168980
-        let out = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362
-        b6 = w * 0.115926
-        return out * 0.11
-    }
-
-    private func brownStep(_ w: Float) -> Float {
-        brown = (brown + 0.02 * w) / 1.02
-        return brown * 3.5
-    }
-
-    func next() -> Float {
-        let w = white()
-        t += 1 / sampleRate
-        switch kind {
-        case "pink":
-            return pink(w) * 0.8
-        case "brown":
-            return brownStep(w) * 0.8
-        case "rain":
-            // Pink bed plus random droplets.
-            if white() > 0.9993 { drop = 0.6 + 0.4 * abs(white()) }
-            drop *= 0.992
-            lp += 0.35 * (w - lp)
-            return pink(w) * 0.55 + (w - lp) * drop * 0.5
-        case "ocean":
-            // Brown noise swelling on a ~9 second wave.
-            let swell = Float(0.5 + 0.5 * sin(2 * Double.pi * t / 9.0))
-            let env = 0.25 + 0.75 * swell * swell
-            return (brownStep(w) * 0.7 + pink(w) * 0.25) * env
-        case "fan":
-            lp += 0.08 * (w - lp)
-            let hum = Float(sin(2 * Double.pi * 60 * t)) * 0.02
-            return lp * 1.6 + hum
-        default:
-            return w * 0.35
         }
     }
 }

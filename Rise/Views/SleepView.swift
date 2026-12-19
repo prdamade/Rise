@@ -5,6 +5,7 @@ import Charts
 struct SleepView: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var noise: NoiseEngine
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Query(sort: \SleepSession.start, order: .reverse) private var sessions: [SleepSession]
     @AppStorage(Keys.sleepGoalHours) private var goal: Double = 8
     @AppStorage(Keys.bedtimeMinutes) private var bedtime = 23 * 60
@@ -121,16 +122,18 @@ struct SleepView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(NoiseEngine.Kind.allCases) { k in
+                let columns = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xxLarge ? 2 : 3)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+                    ForEach(SleepSound.allCases) { k in
                         let on = noise.playing == k
                         Button {
                             Haptics.tap()
                             if on { noise.stop() } else { noise.play(k, minutes: timerMinutes == 0 ? nil : timerMinutes) }
                         } label: {
                             VStack(spacing: 6) {
-                                Image(systemName: on ? "pause.fill" : k.icon).font(.title3)
-                                Text(k.title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                                Image(systemName: on ? "stop.fill" : k.icon).font(.title3)
+                                Text(k.title).font(.caption.weight(.medium))
+                                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.9)
                             }
                             .frame(maxWidth: .infinity, minHeight: 72)
                             .background(on ? AnyShapeStyle(AccentTheme.current.gradient) : AnyShapeStyle(Color.secondary.opacity(0.12)),
@@ -138,6 +141,7 @@ struct SleepView: View {
                             .foregroundStyle(on ? .white : .primary)
                         }
                         .buttonStyle(PressableStyle())
+                        .accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityLabel(on ? "Stop \(k.title)" : "Play \(k.title)")
                     }
                 }
@@ -151,7 +155,7 @@ struct SleepView: View {
                 if noise.playing != nil {
                     HStack {
                         Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                        Slider(value: $noise.volume, in: 0...1)
+                        Slider(value: $noise.volume, in: 0...1).accessibilityLabel("Sleep sound volume")
                         Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
                     }
                 }
