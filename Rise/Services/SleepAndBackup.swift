@@ -149,5 +149,6 @@ enum BackupService {
         try? ctx.delete(model: SleepSession.self)
         try? ctx.save()
         MissionPhotos.deleteAll()
+        try? WallpaperStore.shared.remove()
     }
 }

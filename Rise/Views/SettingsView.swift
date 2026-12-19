@@ -148,7 +148,7 @@ struct SettingsView: View {
                     catch { dataMessage = "Couldn't read that backup: \(error.localizedDescription)" }
                 }
             }
-            .confirmationDialog("Delete all alarms, sleep and listening history?", isPresented: $confirmWipe, titleVisibility: .visible) {
+            .confirmationDialog("Delete alarms, history, sleep data and the saved wallpaper?", isPresented: $confirmWipe, titleVisibility: .visible) {
                 Button("Delete Everything", role: .destructive) {
                     BackupService.deleteEverything()
                     refreshSchedule()

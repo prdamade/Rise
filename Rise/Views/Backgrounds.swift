@@ -1,6 +1,9 @@
 import SwiftUI
 
 enum Landscape: String, CaseIterable, Identifiable {
+    case lighthouse = "Lighthouse"
+    case mountains = "Mountains"
+    case photo = "My photo"
     case automatic = "Time of day"
     case dunes = "Ember dunes"
     case coast = "Blue hour"
@@ -116,62 +119,187 @@ struct LandscapeArt: View {
     }
 }
 
+struct WallpaperArt: View {
+    let scene: Landscape
+    let date: Date
+    var previewHour: Double? = nil
+    @ObservedObject private var store = WallpaperStore.shared
+
+    var body: some View {
+        switch scene {
+        case .lighthouse, .mountains:
+            DaylightArt(lighthouse: scene == .lighthouse, hour: previewHour ?? Daylight.hour(at: date))
+        case .photo:
+            if let photo = store.photo {
+                WallpaperImage(image: photo.image, framing: photo.framing)
+            } else {
+                LandscapeArt(scene: Landscape.automatic.resolved(at: date))
+            }
+        default:
+            LandscapeArt(scene: scene.resolved(at: date))
+        }
+    }
+}
+
 struct SkyBackground: View {
     @AppStorage(Keys.background) private var scene = Landscape.automatic
-    @Environment(\.colorScheme) private var scheme
+    @AppStorage(Keys.backgroundStrength) private var strength = 0.44
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         TimelineView(.everyMinute) { time in
             ZStack {
                 Color(.systemGroupedBackground)
-                LandscapeArt(scene: scene.resolved(at: time.date))
-                    .opacity(contrast == .increased ? 0.12 : (scheme == .dark ? 0.34 : 0.32))
+                WallpaperArt(scene: scene, date: time.date)
+                    .opacity(contrast == .increased ? 0.12 : strength)
             }
         }
         .ignoresSafeArea()
+        .accessibilityHidden(true)
         .allowsHitTesting(false)
+    }
+}
+
+private enum SampleTime: String, CaseIterable {
+    case now = "Now", dawn = "Dawn", day = "Noon", dusk = "Dusk", night = "Night"
+
+    var hour: Double? {
+        switch self {
+        case .now: return nil
+        case .dawn: return 6.5
+        case .day: return 12
+        case .dusk: return 18.5
+        case .night: return 23
+        }
     }
 }
 
 struct BackgroundPicker: View {
     @AppStorage(Keys.background) private var scene = Landscape.automatic
+    @AppStorage(Keys.backgroundStrength) private var strength = 0.44
+    @State private var sample = SampleTime.now
+    @State private var preview: Landscape?
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 16)], spacing: 20) {
-                ForEach(Landscape.allCases) { option in
-                    Button {
-                        scene = option
-                        Haptics.selection()
-                    } label: {
-                        VStack(spacing: 9) {
-                            LandscapeArt(scene: option.resolved(at: Date()))
-                                .aspectRatio(0.82, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 20))
-                                .overlay {
-                                    if option == scene {
-                                        RoundedRectangle(cornerRadius: 23).stroke(Color.primary, lineWidth: 2).padding(-4)
-                                    }
-                                }
-                                .overlay(alignment: .topTrailing) {
-                                    if option == scene {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.title2).foregroundStyle(.white, .black).padding(10)
-                                    }
-                                }
-                            Text(option.rawValue).font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 20) {
+                Card { PhotoWallpaperPicker() }
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Wallpaper intensity").font(.headline)
+                            Spacer()
+                            Text(strength, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                         }
+                        Slider(value: $strength, in: 0.15...0.68, step: 0.01)
+                            .accessibilityLabel("Wallpaper intensity")
+                        Button("Preview current wallpaper") { preview = scene }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(option == scene ? .isSelected : [])
                 }
+                Text("Changing light").font(.title2.bold())
+                Picker("Preview time", selection: $sample) {
+                    ForEach(SampleTime.allCases, id: \.self) { t in Text(t.rawValue).tag(t) }
+                }.pickerStyle(.segmented)
+                TimelineView(.everyMinute) { time in
+                    grid([.lighthouse, .mountains], at: time.date, hour: sample.hour)
+                }
+                Text("Preview different hours above. Both scenes follow your phone’s clock when applied.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("More backgrounds").font(.title2.bold())
+                grid([.automatic, .dunes, .coast, .aurora, .peaks, .plain], at: Date(), hour: nil)
+                Text("Time of day switches between four illustrations throughout the day.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            .padding(22)
-            Text("Time of day follows your local clock. Rise softens each scene behind text and controls.")
-                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 22)
+            .padding(20)
         }
         .background(SkyBackground())
         .navigationTitle("Background")
+        .sheet(item: $preview) { option in
+            WallpaperPreview(scene: option, sample: sample) {
+                scene = option
+                Haptics.selection()
+                preview = nil
+            }
+        }
+    }
+
+    private func grid(_ options: [Landscape], at date: Date, hour: Double?) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 16)], spacing: 18) {
+            ForEach(options) { option in
+                Button {
+                    if option == .lighthouse || option == .mountains {
+                        preview = option
+                    } else {
+                        scene = option
+                        Haptics.selection()
+                    }
+                } label: {
+                    VStack(spacing: 10) {
+                        WallpaperArt(scene: option, date: date, previewHour: hour)
+                            .aspectRatio(hour != nil || option == .lighthouse || option == .mountains ? 0.65 : 0.92,
+                                         contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .overlay {
+                                if option == scene {
+                                    RoundedRectangle(cornerRadius: 23).stroke(Color.primary, lineWidth: 2).padding(-4)
+                                }
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if option == scene {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.title2).foregroundStyle(.white, .black).padding(10)
+                                }
+                            }
+                        Text(option.rawValue).font(.subheadline.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(option == scene ? .isSelected : [])
+            }
+        }
+    }
+}
+
+private struct WallpaperPreview: View {
+    let scene: Landscape
+    @State var sample: SampleTime
+    let apply: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(Keys.backgroundStrength) private var strength = 0.44
+    @State private var softened = false
+
+    var body: some View {
+        ZStack {
+            Color(.systemGroupedBackground).ignoresSafeArea()
+            TimelineView(.everyMinute) { time in
+                WallpaperArt(scene: scene, date: time.date, previewHour: sample.hour)
+                    .opacity(softened ? strength : 1)
+            }
+            .ignoresSafeArea()
+            VStack {
+                HStack {
+                    Text(scene.rawValue).font(.title2.bold())
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark.circle.fill").font(.title).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Close")
+                }
+                Spacer()
+                VStack(spacing: 12) {
+                    if scene == .lighthouse || scene == .mountains {
+                        Picker("Time", selection: $sample) {
+                            ForEach(SampleTime.allCases, id: \.self) { t in Text(t.rawValue).tag(t) }
+                        }.pickerStyle(.segmented)
+                    }
+                    Toggle("Show at app intensity", isOn: $softened)
+                    Button(action: apply) {
+                        Text("Use wallpaper").bold().frame(maxWidth: .infinity, minHeight: 36)
+                    }.buttonStyle(.borderedProminent)
+                }
+                .padding(16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+            }
+            .padding(18)
+        }
     }
 }

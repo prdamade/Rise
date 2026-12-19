@@ -60,12 +60,18 @@ private struct WrappedView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .id(year)
             controls(recap)
         }
         .foregroundStyle(.white)
         .tint(.white)
         .background {
-            LandscapeArt(scene: scenes[page])
+            ZStack {
+                LandscapeArt(scene: scenes[page])
+                    .id(page)
+                    .transition(.opacity)
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: page)
                 .overlay(LinearGradient(colors: [.black.opacity(0.47), .black.opacity(0.13),
                                                  .black.opacity(0.66), .black.opacity(0.72)],
                                         startPoint: .top, endPoint: .bottom))
@@ -143,16 +149,20 @@ private struct WrappedView: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Spacer(minLength: 24)
+                    Spacer(minLength: 8)
+                    if index < 5 {
+                        WrappedMotion(page: index, active: page == index)
+                            .frame(height: min(208, max(105, geo.size.height * 0.32)))
+                    }
                     switch index {
                     case 0:
                         let name = AppSettings.userName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        headline("sunrise.fill", name.isEmpty ? "Your mornings" : "Your mornings, \(name)",
-                                 String(recap.wakeUps), recap.wakeUps == 1 ? "successful wake-up" : "successful wake-ups")
+                        headline(index, "sunrise.fill", name.isEmpty ? "Your mornings" : "Your mornings, \(name)",
+                                 Double(recap.wakeUps), recap.wakeUps == 1 ? "successful wake-up" : "successful wake-ups")
                         Text(recap.alarmCount == 0 ? "Finish an alarm to start your wake-up history." :
                                 "You finished \(recap.wakeUps) of \(recap.alarmCount) recorded alarms.")
                     case 1:
-                        headline("moon.stars.fill", "After lights out", recap.sleepTime.recapDuration, "of sleep logged")
+                        headline(index, "moon.stars.fill", "After lights out", recap.sleepTime, "of sleep logged", duration: true)
                         if recap.sleepTime == 0 {
                             Text("Log a night in Sleep or import your sleep history from Apple Health.")
                         } else {
@@ -161,24 +171,24 @@ private struct WrappedView: View {
                                     "Every completed sleep session counts, even a short nap.")
                         }
                     case 2:
-                        headline("alarm.fill", "Five more minutes?", String(recap.snoozedAlarms),
+                        headline(index, "alarm.fill", "Five more minutes?", Double(recap.snoozedAlarms),
                                  recap.snoozedAlarms == 1 ? "alarm snoozed" : "alarms snoozed")
                         Text(recap.alarmCount == 0 ? "No alarms recorded for this year." :
                                 "You hit snooze \(recap.snoozes) \(recap.snoozes == 1 ? "time" : "times") across \(recap.alarmCount) recorded alarms.")
                     case 3:
-                        headline("waveform", "Your wind-down mix", recap.soundTime.recapDuration, "of sleep sounds")
+                        headline(index, "waveform", "Your wind-down mix", recap.soundTime, "of sleep sounds", duration: true)
                         if let id = recap.favorite, let sound = SleepSound(rawValue: id) {
                             Label("\(sound.title) was your favorite at \(recap.favoriteTime.recapDuration).", systemImage: sound.icon)
                         } else {
                             Text("No listening time recorded. Sleep sound history starts with this update.")
                         }
                     case 4:
-                        headline("trophy.fill", "Your milestones", String(recap.awards.count),
+                        headline(index, "trophy.fill", "Your milestones", Double(recap.awards.count),
                                  recap.awards.count == 1 ? "new achievement" : "new achievements")
                         if recap.awards.isEmpty {
                             Text("No first-time unlocks this year. See all your badges in Stats.")
                         }
-                        ForEach(recap.awards) { award in
+                        ForEach(Array(recap.awards.enumerated()), id: \.element.id) { position, award in
                             HStack {
                                 Image(systemName: award.icon).frame(width: 32)
                                 Text(award.title).bold()
@@ -187,11 +197,12 @@ private struct WrappedView: View {
                                     Text(date.formatted(.dateTime.month(.abbreviated).day())).font(.subheadline)
                                 }
                             }
+                            .modifier(StoryReveal(active: page == index, order: position))
                         }
                     default:
                         Text(year == history.currentYear ? "Your year so far" : "Your year in review")
                             .font(.system(.largeTitle, design: .rounded, weight: .heavy))
-                        RecapRows(recap: recap)
+                        RecapRows(recap: recap, active: page == index)
                     }
                 }
                 .font(.body.weight(.medium))
@@ -203,10 +214,11 @@ private struct WrappedView: View {
         }
     }
 
-    private func headline(_ icon: String, _ title: String, _ value: String, _ caption: String) -> some View {
+    private func headline(_ index: Int, _ icon: String, _ title: String, _ value: Double,
+                          _ caption: String, duration: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: icon).font(.title3.bold())
-            Text(value)
+            StoryCounter(target: value, duration: duration, active: page == index)
                 .font(.system(size: 80, weight: .heavy, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.36)
             Text(caption).font(.system(.title, design: .rounded, weight: .bold))
@@ -215,23 +227,75 @@ private struct WrappedView: View {
     }
 }
 
+private struct StoryCounter: View {
+    let target: Double
+    let duration: Bool
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var progress = 0.0
+
+    var body: some View {
+        NumberFrame(value: target * (reduced ? 1 : progress), duration: duration)
+            .monospacedDigit()
+            .accessibilityLabel(duration ? target.recapDuration : String(Int(target)))
+            .onChange(of: active, initial: true) { _, on in
+                if on && !reduced {
+                    withAnimation(.easeOut(duration: 1.1)) { progress = 1 }
+                } else { progress = on ? 1 : 0 }
+            }
+    }
+
+    private struct NumberFrame: View, Animatable {
+        var value: Double
+        let duration: Bool
+        var animatableData: Double {
+            get { value }
+            set { value = newValue }
+        }
+        var body: some View {
+            Text(duration ? value.recapDuration : String(Int(value.rounded())))
+        }
+    }
+}
+
+private struct StoryReveal: ViewModifier {
+    let active: Bool?
+    let order: Int
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    func body(content: Content) -> some View {
+        let visible = reduced || active == nil || shown
+        content
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 14)
+            .onChange(of: active, initial: true) { _, on in
+                if on == true && !reduced {
+                    withAnimation(.easeOut(duration: 0.42).delay(0.07 * Double(order))) { shown = true }
+                } else { shown = on == true }
+            }
+    }
+}
+
 private struct RecapRows: View {
     let recap: RiseHistory.Recap
+    // The static share poster always renders every row immediately.
+    var active: Bool? = nil
 
     var body: some View {
         VStack(spacing: 14) {
-            row("moon.stars.fill", "Sleep logged", recap.sleepTime.recapDuration)
-            row("sunrise.fill", "Wake-ups", String(recap.wakeUps))
-            row("alarm.fill", "Alarms snoozed", String(recap.snoozedAlarms))
-            row("hand.tap.fill", "Snooze taps", String(recap.snoozes))
-            row("waveform", "Sleep sounds", recap.soundTime.recapDuration)
-            row("trophy.fill", "New badges", String(recap.awards.count))
+            row(0, "moon.stars.fill", "Sleep logged", recap.sleepTime.recapDuration)
+            row(1, "sunrise.fill", "Wake-ups", String(recap.wakeUps))
+            row(2, "alarm.fill", "Alarms snoozed", String(recap.snoozedAlarms))
+            row(3, "hand.tap.fill", "Snooze taps", String(recap.snoozes))
+            row(4, "waveform", "Sleep sounds", recap.soundTime.recapDuration)
+            row(5, "trophy.fill", "New badges", String(recap.awards.count))
         }
         .padding(18)
         .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 22))
     }
 
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
+    private func row(_ index: Int, _ icon: String, _ title: String, _ value: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon).frame(width: 22)
             Text(title)
@@ -239,6 +303,7 @@ private struct RecapRows: View {
             Text(value).bold().monospacedDigit().layoutPriority(1)
         }
         .accessibilityElement(children: .combine)
+        .modifier(StoryReveal(active: active, order: index))
     }
 }
 

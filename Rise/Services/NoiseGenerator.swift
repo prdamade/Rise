@@ -130,7 +130,7 @@ final class NoiseGenerator: @unchecked Sendable {
             // Motor, blade pass, and air from a rotating desk fan.
             lp += 0.12 * (w - lp)
             let motor = wave(92 * t) * 0.09 + wave(184.3 * t) * 0.048
-            let blades = 0.25 + 0.105 * wave(23 * t)
+            let blades = 0.22 + 0.047 * wave(23 * t)
             return motor + (lp + 0.10 * wave(276 * t)) * blades
         case .white:
             return w * 0.23
@@ -165,7 +165,7 @@ final class NoiseGenerator: @unchecked Sendable {
             let envelope = Float(min(1, age * 950) * exp(-(rain ? 106 : 47) * age))
             let cycles = pitch * age * (rain ? 1 : (1 + 4 * age))
             let tone = Float(sin(2 * Double.pi * cycles))
-            let tap = rain ? 0.48 * tone + 0.91 * noise : tone
+            let tap = rain ? 0.36 * tone + 0.48 * noise : tone
             return level * envelope * tap
         }
     }
@@ -195,7 +195,7 @@ final class NoiseGenerator: @unchecked Sendable {
         deep += 0.009 * (lp - deep)
         // A breathy, wandering whistle swells only at the top of each gust.
         phase += dt * (216 + 93 * Double(gust) + 33 * Double(lp))
-        let whistle = 0.064 * wave(phase) + 0.024 * wave(phase * 1.491)
+        let whistle = 0.087 * wave(phase) + 0.032 * wave(phase * 1.491)
         return (lp - deep) * (0.22 + gust) + whistle * gust * gust
     }
 

@@ -35,6 +35,20 @@ jobs:
           path: ${{ runner.temp }}/Sleep Sounds.wav
           if-no-files-found: error
 
+      - name: Check wallpaper and Wrapped rendering
+        run: |
+          mkdir -p "$RUNNER_TEMP/visuals"
+          swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
+            Rise/Views/DaylightArt.swift Rise/Views/PhotoFraming.swift \
+            Rise/Views/WrappedMotion.swift Tests/Art/Render.swift -o "$RUNNER_TEMP/render"
+          "$RUNNER_TEMP/render" "$RUNNER_TEMP/visuals"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rise-visuals
+          path: ${{ runner.temp }}/visuals
+          if-no-files-found: error
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

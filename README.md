@@ -15,9 +15,9 @@ A free iOS alarm clock with wake-up missions. No ads, subscriptions, accounts or
 - **Sleep:** tracking, schedule, goal, bedtime + wind-down reminders, weekly/monthly reports, consistency score, history, Apple Health import/export
 - **15 sleep sounds** play offline with a fade-out timer. Choose White Noise, Pink Noise, Brown Noise, Rain, Ocean, Creek, Wind, Thunder, Crickets, Fan, Fireplace, Night Train, Chimes, Soft Keys or Drift. Tap the selected sound to stop it.
 - **Stats:** streaks, success rate, average wake time, weekly/monthly consistency, mission times, charts, 12 achievements, alarm history
-- **Rise Wrapped** in Stats shows wake-ups, sleep, snoozed alarms, snooze taps, sleep sound playback, and first-time badge unlocks. Swipe through the current year or revisit previous years. January highlights last year when available. Share a summary image without names or alarm labels.
+- **Rise Wrapped** in Stats shows wake-ups, sleep, snoozed alarms, snooze taps, sleep sound playback, and first-time badge unlocks. Swipe through animated stories or revisit previous years. The artwork and counters respect Reduce Motion. January highlights last year when available. Share a summary image without names or alarm labels.
 - **Sleep sound history** starts with this update. Rise saves listening time on device every 30 seconds during playback and when it stops. JSON backups include listening history and older backups still work.
-- **Backgrounds** in Settings → Appearance include Ember dunes, Blue hour, Northern lights, Alpine rose, a time-of-day mode and a plain option.
+- **Wallpapers** in Settings → Appearance → Background include a Lighthouse and Mountains that change with local time, four fixed landscapes, an automatic rotation and a plain background. Preview dawn, noon, dusk or night without changing the clock. Adjust the wallpaper intensity or choose a photo, drag to frame and zoom to fit. Rise stores a resized copy on this device and leaves the original in Photos.
 - **Settings:** light/dark/system, 6 accent themes, greetings by name, daily quotes, free weather (Open-Meteo), haptics, accessibility, JSON backup/restore
 
 ## Build (no Mac needed)
