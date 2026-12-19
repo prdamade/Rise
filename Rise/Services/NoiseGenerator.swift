@@ -193,7 +193,7 @@ final class NoiseGenerator: @unchecked Sendable {
             guard group < 0.65 else { return 0 }
             let pulse = wave(group / 0.26)
             let trill = 0.6 + 0.4 * wave(group * 32)
-            return wave(time * pitch + 0.32 * wave(group * 7)) * pulse * pulse * trill
+            return wave(time * pitch + 0.32 * Double(wave(group * 7))) * pulse * pulse * trill
         }
         let near = chirp(t, 3180) * (0.035 + 0.015 * wave(t / 9))
         let far = chirp(t * 0.87 + 0.64, 4200) * 0.022
