@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum SleepSound: String, CaseIterable, Identifiable {
     case white, pink, brown
@@ -56,6 +57,8 @@ final class NoiseGenerator: @unchecked Sendable {
 
     init(_ kind: SleepSound, sampleRate: Double) {
         self.kind = kind
+        // Independent streams keep simultaneous noise sources from reinforcing each other.
+        seed &+= UInt32(SleepSound.allCases.firstIndex(of: kind) ?? 0) &* 97_123
         dt = 1 / sampleRate
         attack = Float(1 / (sampleRate * 0.24))
     }
@@ -321,5 +324,88 @@ final class NoiseGenerator: @unchecked Sendable {
         let upper = wave(369.99 * t) * (0.033 + 0.029 * wave(t / 13))
         let ninth = wave(329.63 * t) * (0.026 + 0.024 * wave(t / 21))
         return root + fifth + upper + ninth
+    }
+}
+
+/// One audio source for the whole mix. UI changes are copied once per render
+/// buffer. The audio thread never waits on the UI or mutates UI-owned state.
+final class SleepMixer: @unchecked Sendable {
+    private struct Settings: Sendable {
+        var gains = SIMD16<Float>(repeating: 0)
+        var horn = false
+    }
+
+    private let controls = OSAllocatedUnfairLock(initialState: Settings())
+    private let voices: [NoiseGenerator]
+    private let train: Int
+    private let dt: Double
+    private let smoothing: Float
+    private var target = Settings()
+    private var gains = SIMD16<Float>(repeating: 0)
+    private var hornTime = 0.0
+    private var hornGain: Float = 0
+
+    init(sampleRate: Double) {
+        let sounds = SleepSound.allCases
+        precondition(sounds.count <= 16)
+        voices = sounds.map { NoiseGenerator($0, sampleRate: sampleRate) }
+        train = sounds.firstIndex(of: .train)!
+        dt = 1 / sampleRate
+        smoothing = Float(1 - exp(-dt / 0.018))
+    }
+
+    func configure(levels: [SleepSound: Float], horn: Bool) {
+        var next = Settings()
+        var energy: Float = 0
+        for (i, sound) in SleepSound.allCases.enumerated() {
+            let level = min(1, max(0, levels[sound] ?? 0))
+            next.gains[i] = level
+            energy += level * level
+        }
+        next.gains /= max(1, sqrt(energy))
+        next.horn = horn && next.gains[train] > 0
+        controls.withLock { $0 = next }
+    }
+
+    func beginBuffer() {
+        if let latest = controls.withLockIfAvailable({ $0 }) { target = latest }
+    }
+
+    func next() -> Float {
+        var sample: Float = 0
+        for i in voices.indices {
+            let level = target.gains[i]
+            if level == 0 && gains[i] < 0.0001 { continue }
+            gains[i] += (level - gains[i]) * smoothing
+            sample += gains[i] * voices[i].next()
+        }
+        hornGain += ((target.horn ? 1 : 0) - hornGain) * smoothing
+        if hornGain > 0.0001 {
+            sample += gains[train] * hornGain * horn()
+        } else { hornTime = 0 }
+        // Leave quiet material unchanged and smoothly limit coincident peaks.
+        let excess = abs(sample) - 0.72
+        guard excess > 0 else { return sample }
+        let limited = 0.72 + 0.26 * tanh(excess / 0.26)
+        return sample < 0 ? -limited : limited
+    }
+
+    // Two distant calls with a soft attack and a receding pitch, about once a minute.
+    private func horn() -> Float {
+        hornTime += dt
+        if hornTime >= 56 { hornTime -= 56 }
+        let t = hornTime - 0.65
+        guard t >= 0 && t < 5.8 else { return 0 }
+        func call(_ age: Double, _ length: Double) -> Double {
+            guard age > 0 else { return 0 }
+            let attack = min(1, age / 0.38)
+            let decay = exp(-max(0, age - length) * 2.6)
+            return attack * attack * (3 - 2 * attack) * decay
+        }
+        let envelope = call(t, 1.35) + 0.74 * call(t - 2.05, 0.96)
+        let phase = 2 * Double.pi * (t - 0.0026 * t * t)
+        let fundamental = sin(246.94 * phase) + 0.8 * sin(311.13 * phase) + 0.7 * sin(369.99 * phase)
+        let brass = 0.27 * sin(493.88 * phase) + 0.16 * sin(739.98 * phase)
+        return Float((fundamental + brass) * envelope * 0.052)
     }
 }

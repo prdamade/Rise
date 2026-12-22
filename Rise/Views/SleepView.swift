@@ -122,16 +122,21 @@ struct SleepView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                Text("Tap sounds to layer them. Tap again to remove one.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let error = noise.playbackError {
+                    Text(error).font(.footnote).foregroundStyle(.secondary)
+                }
                 let columns = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xxLarge ? 2 : 3)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                     ForEach(SleepSound.allCases) { k in
-                        let on = noise.playing == k
+                        let on = noise.levels[k] != nil
                         Button {
                             Haptics.tap()
-                            if on { noise.stop() } else { noise.play(k, minutes: timerMinutes == 0 ? nil : timerMinutes) }
+                            noise.toggle(k, minutes: timerMinutes == 0 ? nil : timerMinutes)
                         } label: {
                             VStack(spacing: 6) {
-                                Image(systemName: on ? "stop.fill" : k.icon).font(.title3)
+                                Image(systemName: on ? "checkmark.circle.fill" : k.icon).font(.title3)
                                 Text(k.title).font(.caption.weight(.medium))
                                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.9)
                             }
@@ -150,9 +155,35 @@ struct SleepView: View {
                     ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) min").tag($0) }
                 }
                 .onChange(of: timerMinutes) { _, m in
-                    if noise.playing != nil { noise.setTimer(m == 0 ? nil : m) }
+                    if !noise.levels.isEmpty { noise.setTimer(m == 0 ? nil : m) }
                 }
-                if noise.playing != nil {
+                if !noise.levels.isEmpty {
+                    Divider()
+                    HStack {
+                        Text("Your mix").font(.headline)
+                        Spacer()
+                        Button("Stop all") { noise.stop() }.buttonStyle(.bordered)
+                    }
+                    ForEach(SleepSound.allCases.filter { noise.levels[$0] != nil }) { sound in
+                        HStack {
+                            Image(systemName: sound.icon).frame(width: 22)
+                            Text(sound.title).font(.subheadline).frame(minWidth: 78, alignment: .leading)
+                            Slider(value: Binding(get: { noise.levels[sound] ?? 1 },
+                                                  set: { noise.setLevel($0, for: sound) }), in: 0.01...1)
+                                .accessibilityLabel("\(sound.title) level")
+                            Button { noise.toggle(sound, minutes: nil) } label: {
+                                Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+                            }.accessibilityLabel("Remove \(sound.title)")
+                        }
+                        if sound == .train {
+                            Toggle(isOn: $noise.trainHorn) {
+                                Text("Distant train horn")
+                                Text("Two soft calls about once a minute.").font(.caption)
+                            }
+                        }
+                    }
+                    Divider()
+                    Text("Master volume").font(.subheadline.bold())
                     HStack {
                         Image(systemName: "speaker.fill").foregroundStyle(.secondary)
                         Slider(value: $noise.volume, in: 0...1).accessibilityLabel("Sleep sound volume")

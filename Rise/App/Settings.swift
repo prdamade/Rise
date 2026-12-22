@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 enum Keys {
+    static let trainHorn = "nightTrainHorn"
     static let appearance = "appearance"            // 0 system, 1 light, 2 dark
     static let backgroundStrength = "wallpaperStrength"
     static let background = "landscape"

@@ -222,6 +222,7 @@ struct RingingView: View {
             snapshot = AlarmSnapshot(a)
         }
         guard let s = snapshot else { router.close(); return }
+        if !session.isPreview { NoiseEngine.shared.stop() }
         // Smart wake rings gently.
         let sound = session.event.kind == .smart ? "sunrise" : s.soundID
         let ramp = session.event.kind == .smart ? 60 : s.gradualSeconds

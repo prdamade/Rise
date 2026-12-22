@@ -47,6 +47,43 @@ for rate in [44100, 48000] {
 }
 print("Checked \(sounds.count) sleep sounds at both sample rates")
 
+func renderMix(rate: Int, levels: [SleepSound: Float], horn: Bool, seconds: Int) -> [Float] {
+    let mixer = SleepMixer(sampleRate: Double(rate))
+    mixer.configure(levels: levels, horn: horn)
+    return (0..<(seconds * rate)).map { index in
+        if index % 256 == 0 { mixer.beginBuffer() }
+        return mixer.next()
+    }
+}
+for rate in [44100, 48000] {
+    let plain = renderMix(rate: rate, levels: [.train: 1], horn: false, seconds: 3)
+    let train = renderMix(rate: rate, levels: [.train: 1], horn: true, seconds: 3)
+    precondition(plain != train && plain.prefix(rate / 2) == train.prefix(rate / 2))
+    let rain = renderMix(rate: rate, levels: [.rain: 1], horn: true, seconds: 3)
+    precondition(rain == renderMix(rate: rate, levels: [.rain: 1], horn: false, seconds: 3))
+    let pair = renderMix(rate: rate, levels: [.train: 0.5, .rain: 0.5], horn: false, seconds: 3)
+    for i in pair.indices {
+        precondition(abs(pair[i] - (rain[i] + plain[i]) * 0.5) < 0.0001)
+    }
+    let full = renderMix(rate: rate, levels: Dictionary(uniqueKeysWithValues: sounds.map { ($0, 1) }),
+                         horn: true, seconds: 3)
+    precondition(full.allSatisfy { $0.isFinite && abs($0) < 1 })
+    let live = SleepMixer(sampleRate: Double(rate))
+    live.configure(levels: [.train: 1], horn: true)
+    live.beginBuffer()
+    for _ in 0..<rate { _ = live.next() }
+    live.configure(levels: [:], horn: true)
+    live.beginBuffer()
+    for _ in 0..<rate { _ = live.next() }
+    precondition(live.next() == 0)
+}
+let overlap = RiseHistory(wakes: [], sleep: [], listening: [
+    .init(start: middle, end: middle + 120, sound: "train"),
+    .init(start: middle + 60, end: middle + 240, sound: "rain")
+], missionCount: 9, now: now).recap(for: year - 1)
+precondition(overlap.soundTime == 240 && overlap.favorite == "rain" && overlap.favoriteTime == 180)
+print("Mix, horn, silence, level and overlapping history tests passed")
+
 // Optional listening test artifact. Each excerpt has a short fade at the end.
 if CommandLine.arguments.count > 1 {
     let url = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -56,8 +93,10 @@ if CommandLine.arguments.count > 1 {
         AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
         AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
     ])
-    for sound in sounds {
-        let samples = render(sound, rate: 44100, seconds: 8)
+    let excerpts = sounds.map { render($0, rate: 44100, seconds: 8) } + [
+        renderMix(rate: 44100, levels: [.train: 1, .rain: 0.42, .drift: 0.36], horn: true, seconds: 12)
+    ]
+    for samples in excerpts {
         let count = AVAudioFrameCount(samples.count)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
         buffer.frameLength = count
