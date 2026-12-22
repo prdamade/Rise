@@ -35,6 +35,18 @@ final class AlarmEngine: ObservableObject {
     private let extrasKey = "engine.extras"
     private let doneKey = "engine.done"
     private var started = false
+    private var deletionGeneration = 0
+
+    func clearForDeletion() {
+        deletionGeneration += 1
+        scheduled = []
+        lastError = nil
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) { AlarmKitBridge.cancelAll() }
+        #endif
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
 
     private init() {
         scheduled = load(scheduledKey)
@@ -168,6 +180,8 @@ final class AlarmEngine: ObservableObject {
 
     /// Rebuilds every pending ring from the alarms. Safe to call often.
     func reschedule() async {
+        guard !Persistence.temporary else { return }
+        let generation = deletionGeneration
         let ctx = Persistence.context
         let alarms = (try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []
         let now = Date()
@@ -202,15 +216,24 @@ final class AlarmEngine: ObservableObject {
         events = Array(events.prefix(useKit ? 40 : 8))
 
         await cancelAllSystem()
+        guard generation == deletionGeneration else { return }
         lastError = nil
         for e in events {
             guard let a = alarms.first(where: { $0.id == e.alarmID }) else { continue }
             do {
                 try await scheduleSystem(e, alarm: a, useKit: useKit)
             } catch {
+                guard generation == deletionGeneration else { return }
                 lastError = error.localizedDescription
                 // Fall back to a notification for this ring so it still goes off.
                 try? await scheduleNotification(e, alarm: a)
+            }
+            guard generation == deletionGeneration else {
+                removeNotifications(for: e.id)
+                #if canImport(AlarmKit)
+                if #available(iOS 26.0, *) { AlarmKitBridge.cancel(e.id) }
+                #endif
+                return
             }
         }
         // Keep rings that already went off but haven't been handled yet, so the app can

@@ -12,7 +12,7 @@ struct WrappedLink: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Label(String(year), systemImage: "sunrise.fill")
                         .font(.subheadline.bold())
-                    Text("Rise Wrapped")
+                    Text("Year in Review")
                         .font(.system(.title, design: .rounded, weight: .heavy))
                     Text(year == history.currentYear ? "Your year so far" : "Your year in review")
                         .font(.subheadline)
@@ -99,7 +99,7 @@ private struct WrappedView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Text("Rise Wrapped").bold()
+                        Text("Year in Review").bold()
                         Text(String(year))
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }
@@ -312,7 +312,7 @@ private struct RecapShareButton: View {
 
     var body: some View {
         let poster = VStack(alignment: .leading, spacing: 12) {
-            Label("Rise Wrapped", systemImage: "sunrise.fill").font(.title2.bold())
+            Label("Year in Review", systemImage: "sunrise.fill").font(.title2.bold())
             Text(String(recap.year)).font(.system(size: 76, weight: .heavy, design: .rounded))
             Spacer()
             RecapRows(recap: recap).font(.headline)
@@ -324,7 +324,7 @@ private struct RecapShareButton: View {
         .background { LandscapeArt(scene: .aurora).overlay(.black.opacity(0.25)) }
         let renderer = ImageRenderer(content: poster)
         let image = Image(uiImage: render(renderer))
-        ShareLink(item: image, preview: SharePreview("Rise Wrapped", image: image)) {
+        ShareLink(item: image, preview: SharePreview("Year in Review", image: image)) {
             Label("Share recap", systemImage: "square.and.arrow.up")
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(.black).background(.white, in: Capsule())

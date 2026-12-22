@@ -34,7 +34,7 @@ struct SoundPickerView: View {
             } header: {
                 Label(SoundCategory.custom.rawValue, systemImage: SoundCategory.custom.icon)
             } footer: {
-                Text(message ?? "Import from Files. For the lock-screen alarm, iOS plays .wav, .caf or .aiff files up to 30 seconds. Longer sounds play in full inside Rise.")
+                Text(message ?? "Start with low volume. Only import audio you have permission to use. For the lock-screen alarm, iOS plays .wav, .caf or .aiff files up to 30 seconds. Longer sounds play in full inside Wake.")
             }
         }
         .scrollContentBackground(.hidden)

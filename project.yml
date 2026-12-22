@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -23,19 +23,25 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rise.alarm
         GENERATE_INFOPLIST_FILE: NO
+    entitlements:
+      path: Rise/Wake.entitlements
+      properties:
+        com.apple.developer.healthkit: true
     info:
       path: Rise/Info.plist
       properties:
-        CFBundleDisplayName: Rise
+        CFBundleDisplayName: Wake
+        CFBundleName: Wake
+        NSLocationDefaultAccuracyReduced: true
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
-        NSAlarmKitUsageDescription: "Rise schedules real alarms that ring even in Silent mode and Focus, so you actually wake up."
-        NSCameraUsageDescription: "The camera is used for Photo and Barcode wake-up missions. Photos never leave your phone."
-        NSMotionUsageDescription: "Motion data counts shakes, steps and squats for wake-up missions."
-        NSHealthShareUsageDescription: "Rise reads your sleep data to show sleep history and estimate smart wake-up times."
-        NSHealthUpdateUsageDescription: "Rise saves the sleep sessions you track to Apple Health."
-        NSLocationWhenInUseUsageDescription: "Your approximate location is used only to show the morning weather."
+        NSAlarmKitUsageDescription: "Wake schedules the alarms you set, including alerts during Silent mode and Focus."
+        NSCameraUsageDescription: "Use the camera for optional photo or barcode missions. Wake compares images and codes on this iPhone."
+        NSMotionUsageDescription: "Motion data counts shakes, steps and squats for optional wake-up missions."
+        NSHealthShareUsageDescription: "Import sleep intervals into your sleep history, statistics and Year in Review."
+        NSHealthUpdateUsageDescription: "If enabled, Wake saves sleep intervals you manually finish to Apple Health."
+        NSLocationWhenInUseUsageDescription: "For optional weather, Wake sends your rounded location to Open-Meteo for a local forecast."

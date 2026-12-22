@@ -114,7 +114,7 @@ struct PhotoWallpaperPicker: View {
                     Spacer()
                     Button(role: .destructive) { removing = true } label: {
                         Image(systemName: "trash").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Remove photo from Rise")
+                    }.accessibilityLabel("Remove photo from Wake")
                 }
             }
             PhotosPicker(selection: $selection, matching: .images) {
@@ -126,7 +126,7 @@ struct PhotoWallpaperPicker: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(loading)
-            Text("Rise keeps one copy on this device. Your photo stays out of shared recaps and JSON backups.")
+            Text("Wake keeps one copy on this device. Your photo stays out of shared recaps and JSON backups.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .task(id: selection) {
@@ -146,7 +146,7 @@ struct PhotoWallpaperPicker: View {
         .sheet(item: $draft) { photo in
             FramingEditor(photo: photo, framing: photo.framing)
         }
-        .confirmationDialog("Remove the wallpaper from Rise? Your original stays in Photos.",
+        .confirmationDialog("Remove the wallpaper from Wake? Your original stays in Photos.",
                             isPresented: $removing, titleVisibility: .visible) {
             Button("Remove wallpaper", role: .destructive) {
                 do { try store.remove() } catch { failed = true }

@@ -44,4 +44,4 @@ let march = spring.recap(for: 2026)
 precondition(march.sleepTime == 20 * 3600) // One hour lost to daylight saving.
 precondition(march.awards.first?.earned == nights.last?.end)
 precondition(spring.featuredYear == 2026)
-print("Rise Wrapped checks passed")
+print("Year in Review checks passed")

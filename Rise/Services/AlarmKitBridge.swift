@@ -11,11 +11,11 @@ struct RiseAlarmMetadata: AlarmMetadata {
 }
 
 /// Runs when the user taps the alarm's button on the Lock Screen / Dynamic Island.
-/// It opens Rise so the wake-up mission can start.
+/// It opens Wake so the wake-up mission can start.
 @available(iOS 26.0, *)
 struct OpenMissionIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Start Wake-Up Mission"
-    static var description = IntentDescription("Opens Rise to finish your wake-up mission.")
+    static var description = IntentDescription("Opens Wake to finish your wake-up mission.")
     static var openAppWhenRun: Bool = true
     static var isDiscoverable: Bool = false
 
@@ -75,6 +75,10 @@ enum AlarmKitBridge {
         _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
     }
 
+    static func cancel(_ id: UUID) {
+        try? AlarmManager.shared.cancel(id: id)
+    }
+
     static func cancelAll() {
         guard let alarms = try? AlarmManager.shared.alarms else { return }
         for a in alarms {
@@ -86,7 +90,7 @@ enum AlarmKitBridge {
         try? AlarmManager.shared.stop(id: id)
     }
 
-    /// While Rise is open, an alerting system alarm switches straight to the in-app mission screen.
+    /// While Wake is open, an alerting system alarm switches straight to the in-app mission screen.
     static func observeAlerts(_ handler: @escaping @MainActor (UUID) -> Void) {
         Task {
             for await alarms in AlarmManager.shared.alarmUpdates {

@@ -74,7 +74,7 @@ struct RingingView: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.85))
             if session.event.kind == .smart {
-                Label("Smart wake: you're likely near a light sleep phase (estimated).", systemImage: "sparkles")
+                Label("Early alarm based on your sleep timer.", systemImage: "sparkles")
                     .font(.footnote).foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center).padding(.horizontal)
             }
@@ -122,6 +122,9 @@ struct RingingView: View {
             HStack {
                 if session.isPreview {
                     Button("Close") { router.close() }.foregroundStyle(.white.opacity(0.8))
+                } else {
+                    Button("Stop for safety") { router.endForSafety(session) }
+                        .foregroundStyle(.white).frame(minHeight: 44)
                 }
                 Spacer()
                 Image(systemName: "speaker.wave.1.fill").foregroundStyle(.white.opacity(0.6))
@@ -160,10 +163,11 @@ struct RingingView: View {
                         infoRow("timer", "Mission time", "\(Int(missionSeconds))s")
                     }
                     if let s = lastSleep {
-                        infoRow("bed.double.fill", "You slept", s.hoursMinutes)
+                        infoRow("bed.double.fill", "Sleep logged", s.hoursMinutes)
                     }
                     if showWeather, let w = weather.current {
                         infoRow(w.symbol, w.summary, "\(Int(w.temperature.rounded()))\(w.unit) · H \(Int(w.high.rounded()))° L \(Int(w.low.rounded()))°")
+                        Link("Weather by Open-Meteo", destination: URL(string: "https://open-meteo.com/")!).font(.caption)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -228,7 +232,7 @@ struct RingingView: View {
         let ramp = session.event.kind == .smart ? 60 : s.gradualSeconds
         AlarmAudio.shared.start(soundID: sound, volume: s.volume, gradualSeconds: ramp, vibrate: s.vibrate)
         if !session.isPreview && !s.missions.isEmpty {
-            // If Rise is closed before the mission is done, the alarm rings again.
+            // If Wake is closed before the mission is done, the alarm rings again.
             Task { await AlarmEngine.shared.armBackup(for: session.event) }
         }
         if !session.isPreview { WeatherService.shared.refresh() }

@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var exportURL: URL?
     @State private var importing = false
     @State private var dataMessage: String?
+    @State private var weatherConsent = false
     @State private var confirmWipe = false
 
     private var vacationOn: Binding<Bool> {
@@ -77,8 +78,14 @@ struct SettingsView: View {
                 Section("Personalization") {
                     TextField("Your name (for greetings)", text: $name)
                     Toggle("Daily motivational message", isOn: $quotes)
-                    Toggle("Morning weather", isOn: $showWeather)
-                        .onChange(of: showWeather) { _, on in if on { WeatherService.shared.refresh(force: true) } }
+                    Toggle("Morning weather", isOn: Binding(
+                        get: { showWeather },
+                        set: { enabled in
+                            if enabled { weatherConsent = true }
+                            else { showWeather = false; WeatherService.shared.reset() }
+                        }
+                    ))
+                    Link("Open-Meteo privacy and terms", destination: URL(string: "https://open-meteo.com/en/terms")!)
                     if showWeather {
                         Picker("Units", selection: $fahrenheit) {
                             Text("°F").tag(true)
@@ -115,7 +122,7 @@ struct SettingsView: View {
                     Toggle("Larger mission text", isOn: $largeText)
                     Toggle("Backup mission after 2 minutes", isOn: $escape)
                 } header: { Text("Accessibility & missions") } footer: {
-                    Text("If a camera or motion mission can't work (bad light, broken sensor), Rise offers 5 hard math problems instead after 2 minutes so you're never stuck with a ringing alarm.")
+                    Text("Choose movement only where it is safe. During a mission, use Stop for safety to end the alarm. The backup option offers math if a sensor mission stalls.")
                 }
 
                 Section("Sleep") {
@@ -127,10 +134,19 @@ struct SettingsView: View {
                         Label("Language & permissions", systemImage: "globe")
                     }
                 } footer: {
-                    Text("Rise follows your iPhone's language. Change it per app in iOS Settings.")
+                    Text("Review permissions in iOS Settings. Manage sleep access in Apple Health.")
                 }
 
                 dataSection
+
+                Section("Privacy & support") {
+                    Link("Privacy Policy", destination: URL(string: "https://github.com/prdamade/Rise/blob/main/PRIVACY.md")!)
+                    Link("Consumer Health Data Privacy Policy", destination: URL(string: "https://github.com/prdamade/Rise/blob/main/HEALTH-PRIVACY.md")!)
+                    Link("Help and support", destination: URL(string: "https://github.com/prdamade/Rise/blob/main/SUPPORT.md")!)
+                    Link("pradamadedev@gmail.com", destination: URL(string: "mailto:pradamadedev@gmail.com")!)
+                    Text("Sleep times are estimates for personal use. Wake cannot diagnose or treat a sleep condition.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
 
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
@@ -148,20 +164,36 @@ struct SettingsView: View {
                     catch { dataMessage = "Couldn't read that backup: \(error.localizedDescription)" }
                 }
             }
-            .confirmationDialog("Delete alarms, history, sleep data and the saved wallpaper?", isPresented: $confirmWipe, titleVisibility: .visible) {
-                Button("Delete Everything", role: .destructive) {
-                    BackupService.deleteEverything()
-                    refreshSchedule()
-                    dataMessage = "All data deleted."
+            .onDisappear { exportURL = nil; try? BackupService.clearExports() }
+            .alert("Allow local weather?", isPresented: $weatherConsent) {
+                Button("Cancel", role: .cancel) {}
+                Button("Allow weather") {
+                    showWeather = true
+                    WeatherService.shared.refresh(force: true)
                 }
             } message: {
-                Text("This can't be undone. Export a backup first if you might want it later.")
+                Text("To show forecasts, Wake sends your location rounded to one decimal place to Open-Meteo. It receives your IP address and may keep request logs for 90 days. Turn this off here at any time.")
+            }
+            .confirmationDialog("Delete Wake data from this iPhone?", isPresented: $confirmWipe, titleVisibility: .visible) {
+                Button("Delete Everything", role: .destructive) {
+                    exportURL = nil
+                    do {
+                        try BackupService.deleteEverything()
+                        dataMessage = "Local records and files deleted. Check iOS for any remaining alerts."
+                    } catch {
+                        dataMessage = "Could not finish deleting all data. Reopen Wake and try again."
+                    }
+                }
+            } message: {
+                Text("This removes alarms, history, settings, imported sounds, saved photos and codes. Apple Health records, original files, provider logs and shared copies are separate. This cannot be undone.")
             }
         }
     }
 
     private var reliabilitySection: some View {
         Section {
+            Text("Test alarms and use a backup for important events. Only the next few occurrences are scheduled. Reopen Wake regularly.")
+                .font(.footnote).foregroundStyle(.secondary)
             LabeledContent("Alarm engine", value: engine.backend == .alarmKit ? "System alarms" : "Notifications")
             if engine.backend == .notifications {
                 VStack(alignment: .leading, spacing: 6) {
@@ -169,7 +201,7 @@ struct SettingsView: View {
                           systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .font(.subheadline.weight(.semibold))
-                    Text("Notification alarms can't ring in Silent mode or through Focus, and each alert plays at most 30 seconds. Rise repeats the alert every 30 seconds for 3 minutes. Keep your ringer on and allow Time Sensitive notifications.")
+                    Text("Notification alarms can't ring in Silent mode or through Focus, and each alert plays at most 30 seconds. Wake repeats the alert every 30 seconds for 3 minutes. Keep your ringer on and allow Time Sensitive notifications.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if engine.alarmKitSupported || engine.notificationStatus != .authorized {
@@ -179,7 +211,7 @@ struct SettingsView: View {
                     Button("Open iOS Settings") { open(UIApplication.openSettingsURLString) }
                 }
             } else {
-                Text("Alarms ring through Silent mode and Focus, even if Rise is closed. Tapping “Wake Up” opens your mission; if you leave before finishing, the alarm rings again in a few minutes.")
+                Text("System alarms can sound in Silent mode and Focus. Open Wake from the alert to start a mission. Leaving a mission can schedule a follow-up alert.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if let e = engine.lastError {
@@ -194,7 +226,7 @@ struct SettingsView: View {
         Section {
             Button {
                 do { exportURL = try BackupService.export() } catch { dataMessage = "Export failed: \(error.localizedDescription)" }
-            } label: { Label("Create backup file", systemImage: "externaldrive.badge.plus") }
+            } label: { Label("Export alarm settings", systemImage: "externaldrive.badge.plus") }
             if let url = exportURL {
                 ShareLink(item: url) { Label("Save or share backup", systemImage: "square.and.arrow.up") }
             }
@@ -202,7 +234,7 @@ struct SettingsView: View {
             Button(role: .destructive) { confirmWipe = true } label: { Label("Delete all data", systemImage: "trash") }
             if let m = dataMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text("Privacy & data") } footer: {
-            Text("Everything is stored only on this iPhone. Backups are plain JSON files you control: save one to iCloud Drive or Files to move to a new phone. Reference photos stay on device and aren't included.")
+            Text("Alarm exports are readable JSON, including labels and sound names. History, sleep, photos, codes and audio files are omitted. After restoring, register photo and code missions again and check your sounds before enabling alarms. Older backups may contain sensitive data.")")
         }
     }
 

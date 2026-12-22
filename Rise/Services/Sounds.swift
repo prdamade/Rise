@@ -49,7 +49,7 @@ enum SoundLibrary {
         s("pulse", "Pulse", .electronic),
         s("arcade", "Arcade", .electronic),
         s("synth", "Synth Rise", .electronic),
-        s("airraid", "Air Raid", .loud),
+        s("airraid", "Harbor Call", .loud),
         s("siren", "Siren", .loud),
         s("klaxon", "Klaxon", .loud),
         s("fire", "Fire Drill", .loud),
@@ -188,7 +188,7 @@ final class AlarmAudio: ObservableObject {
         stopPreview()
         activateSession()
         guard let u = SoundLibrary.url(for: id), let p = try? AVAudioPlayer(contentsOf: u) else { return }
-        p.volume = 0.8
+        p.volume = 0.35
         p.play()
         previewPlayer = p
         previewingID = id

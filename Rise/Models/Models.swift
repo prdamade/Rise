@@ -283,11 +283,20 @@ final class ListeningSession {
 // MARK: - Container
 
 enum Persistence {
+    @MainActor private(set) static var temporary = false
     @MainActor static let container: ModelContainer = {
         let schema = Schema([Alarm.self, WakeRecord.self, SleepSession.self, ListeningSession.self])
         do {
-            return try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema))
+            let config = ModelConfiguration(schema: schema, cloudKitDatabase: .none)
+            // Keep the existing database URL, including its SQLite journal and sidecar files.
+            var directory = config.url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+            return try ModelContainer(for: schema, configurations: config)
         } catch {
+            temporary = true
             // Last resort: in-memory store so the app still opens instead of crashing.
             return try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         }

@@ -69,7 +69,7 @@ struct SleepView: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(o.duration.hoursMinutes)
                                 .font(.system(size: 44, weight: .bold, design: .rounded))
-                            Text("asleep since \(o.start.formatted(date: .omitted, time: .shortened))")
+                            Text("tracking since \(o.start.formatted(date: .omitted, time: .shortened))")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -368,6 +368,8 @@ struct SleepScheduleView: View {
     @AppStorage(Keys.bedtimeReminder) private var reminder = false
     @AppStorage(Keys.windDownMinutes) private var windDown = 30
     @AppStorage(Keys.autoLogSleep) private var autoLog = true
+    @AppStorage(Keys.writeHealth) private var writeHealth = false
+    @State private var authorizing = false
     @ObservedObject private var health = HealthService.shared
     @State private var importing = false
     @State private var createdAlarm = false
@@ -425,9 +427,16 @@ struct SleepScheduleView: View {
                     Label(importing ? "Importing…" : "Import last 30 days from Apple Health", systemImage: "heart.text.square.fill")
                 }
                 .disabled(importing || !health.isAvailable)
+                Toggle("Save manually finished sleep to Health", isOn: Binding(
+                    get: { writeHealth },
+                    set: { enabled in
+                        authorizing = true
+                        Task { await health.setWriting(enabled); authorizing = false }
+                    }
+                )).disabled(authorizing || !health.isAvailable || importing)
                 if let m = health.lastMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
             } header: { Text("Apple Health") } footer: {
-                Text("Optional. Rise reads sleep from Health (e.g. from an Apple Watch) and saves nights you track. Health access may not work on sideloaded builds signed with a free Apple ID.")
+                Text("Import copies sleep times into Wake. Saving writes the interval from “Start sleeping” to “I’m awake”. Cancel tracking if it is inaccurate. Alarm dismissals never write to Health. Manage permissions and delete Health records in Apple Health.")
             }
         }
         .scrollContentBackground(.hidden)

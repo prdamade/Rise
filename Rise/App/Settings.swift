@@ -9,7 +9,8 @@ enum Keys {
     static let accent = "accent"
     static let haptics = "haptics"
     static let userName = "userName"
-    static let showWeather = "showWeather"
+    static let showWeather = "weatherConsentV2"
+    static let writeHealth = "writeSleepToHealth"
     static let fahrenheit = "fahrenheit"
     static let showQuotes = "showQuotes"
     static let defaultSound = "defaultSound"
@@ -110,26 +111,14 @@ enum Haptics {
 
 enum Quotes {
     static let all: [String] = [
-        "Small wins before breakfast add up to a big life.",
-        "You showed up. That's the hardest part done.",
-        "Today is a fresh page. Write something good on it.",
-        "Momentum starts with one decision: getting up.",
-        "The quiet hours of the morning belong to you.",
-        "Discipline is choosing what you want most over what you want now.",
-        "Be the person your future self thanks.",
-        "You can't hit snooze on your goals.",
-        "Make your bed, drink some water, own the day.",
-        "Progress, not perfection.",
-        "Energy follows action. Move first, feel ready later.",
-        "Every early morning is a vote for who you want to be.",
-        "The day is long, but the first five minutes set the tone.",
-        "Win the morning, win the day.",
-        "Consistency beats intensity.",
-        "Open the curtains. Let the day in.",
-        "One more sunrise, one more chance.",
-        "Your bed will still be there tonight.",
-        "Start before you feel ready.",
-        "Tiny habits, giant results.",
+        "What would make the next ten minutes feel good?",
+        "Pick a song for the way you want this morning to sound.",
+        "Give yourself a moment to notice the light outside.",
+        "Leave a little room for something unexpected today.",
+        "Think of one thing you can finish before your first break.",
+        "What would you like to remember about today?",
+        "Who would enjoy a good morning message from you?",
+        "Take a little of this quiet with you.",
     ]
 
     static var today: String {

@@ -151,8 +151,11 @@ struct ProgressRing: View {
 enum MissionPhotos {
     static var dir: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let d = docs.appendingPathComponent("MissionPhotos", isDirectory: true)
+        var d = docs.appendingPathComponent("MissionPhotos", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? d.setResourceValues(values)
         return d
     }
 
@@ -160,16 +163,17 @@ enum MissionPhotos {
         let id = UUID().uuidString
         guard let data = image.jpegData(compressionQuality: 0.85) else { return nil }
         do {
-            try data.write(to: dir.appendingPathComponent("\(id).jpg"))
+            try data.write(to: dir.appendingPathComponent("\(id).jpg"), options: [.atomic, .completeFileProtection])
             return id
         } catch { return nil }
     }
 
     static func load(_ id: String) -> UIImage? {
-        UIImage(contentsOfFile: dir.appendingPathComponent("\(id).jpg").path)
+        guard UUID(uuidString: id) != nil else { return nil }
+        return UIImage(contentsOfFile: dir.appendingPathComponent("\(id).jpg").path)
     }
 
-    static func deleteAll() {
-        try? FileManager.default.removeItem(at: dir)
+    static func deleteAll() throws {
+        try FileManager.default.removeItem(at: dir)
     }
 }

@@ -28,11 +28,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        Task { @MainActor in AlarmEngine.shared.start() }
+        Task { @MainActor in
+            try? BackupService.clearExports()
+            _ = MissionPhotos.dir
+            AlarmEngine.shared.start()
+        }
         return true
     }
 
-    /// Alarm notification while Rise is open: switch to the in-app ringing screen instead of a banner.
+    /// Alarm notification while Wake is open: switch to the in-app ringing screen instead of a banner.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let info = notification.request.content.userInfo
@@ -79,6 +83,12 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
                 .tag(3)
         }
+        .safeAreaInset(edge: .top) {
+            if Persistence.temporary {
+                Text("Storage unavailable. Changes won’t persist. Reopen Wake and use a backup alarm.")
+                    .font(.footnote.bold()).padding().background(.regularMaterial)
+            }
+        }
         .tint(tint)
         .preferredColorScheme(scheme)
         .fullScreenCover(item: $router.ringing) { session in
@@ -116,7 +126,7 @@ struct OnboardingView: View {
             TabView(selection: $page) {
                 welcome.tag(0)
                 missions.tag(1)
-                permissions.tag(2)
+                ScrollView { permissions }.tag(2)
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
@@ -141,6 +151,7 @@ struct OnboardingView: View {
             .buttonBorderShape(.roundedRectangle(radius: 18))
             .padding()
             .disabled(requesting)
+            if page == 2 { Button("Set up later", action: onDone).disabled(requesting).padding(.bottom) }
         }
         .background(SkyBackground())
     }
@@ -152,11 +163,11 @@ struct OnboardingView: View {
                 .font(.system(size: 84))
                 .foregroundStyle(AccentTheme.current.gradient)
                 .symbolEffect(.pulse)
-            Text("Rise").font(.system(size: 48, weight: .bold, design: .rounded))
-            Text("The alarm you can't sleep through.\nEvery feature, free, forever.")
+            Text("Wake").font(.system(size: 48, weight: .bold, design: .rounded))
+            Text("Alarms, sleep sounds and a look back at your year.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            TextField("Your first name (for greetings)", text: $name)
+            TextField("First name (optional)", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .padding(.horizontal, 40)
             Spacer()
@@ -168,7 +179,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             Spacer()
             Text("Wake-up missions").font(.largeTitle.bold())
-            Text("Your alarm keeps ringing until you finish a mission. Pick one or chain several.")
+            Text("Try a puzzle or movement after an alarm. Choose activities you can do safely and stop if you feel unsteady.")
                 .foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
                 ForEach(MissionType.allCases) { m in
@@ -190,11 +201,14 @@ struct OnboardingView: View {
             Spacer()
             Text("How alarms work").font(.largeTitle.bold())
             row("alarm.waves.left.and.right.fill", "System alarms (iOS 26+)",
-                "Rise uses Apple's AlarmKit, so alarms ring in Silent mode and through Focus, even when Rise is closed.")
+                "Wake uses Apple's AlarmKit, so alarms ring in Silent mode and through Focus, even when Wake is closed.")
             row("bell.badge.fill", "Older iOS versions",
                 "Alarms are time-sensitive notifications. They can't override Silent mode, and sound plays for up to 30 seconds per alert. Keep your ringer on.")
-            row("lock.shield.fill", "Your data stays here",
-                "Alarms, stats and photos live on this iPhone. Nothing is uploaded. No account, no ads, no purchases.")
+            row("exclamationmark.triangle", "Test your alarm",
+                "Use a backup for important events. Reopen Wake regularly to schedule future alarms.")
+            row("lock.shield.fill", "Privacy",
+                "Sleep history stays in the app unless you choose to share it or save to Health. Optional weather sends rounded coordinates to Open-Meteo.")
+            Link("Privacy Policy", destination: URL(string: "https://github.com/prdamade/Rise/blob/main/PRIVACY.md")!)
             Spacer()
         }
         .padding(24)

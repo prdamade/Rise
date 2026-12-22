@@ -135,7 +135,6 @@ final class AppRouter: ObservableObject {
         if AppSettings.autoLogSleep,
            let open = ((try? ctx.fetch(FetchDescriptor<SleepSession>())) ?? []).first(where: { $0.end == nil }) {
             open.end = Date()
-            HealthService.shared.save(session: open)
         }
         try? ctx.save()
         Task { await AlarmEngine.shared.complete(e) }
@@ -147,6 +146,13 @@ final class AppRouter: ObservableObject {
         guard !session.isPreview else { return }
         AlarmEngine.shared.stopSystemAlert(session.event.id)
         Task { await AlarmEngine.shared.addSnooze(for: session.event, minutes: minutes) }
+    }
+
+    func endForSafety(_ session: RingSession) {
+        close()
+        guard !session.isPreview else { return }
+        AlarmEngine.shared.stopSystemAlert(session.event.id)
+        Task { await AlarmEngine.shared.complete(session.event) }
     }
 
     func close() {

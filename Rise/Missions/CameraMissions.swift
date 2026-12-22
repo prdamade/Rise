@@ -18,7 +18,7 @@ struct CodeScannerView: UIViewRepresentable {
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
-            DispatchQueue.main.async { onError("Camera unavailable. Check Settings › Rise › Camera.") }
+            DispatchQueue.main.async { onError("Camera unavailable. Check Settings › Wake › Camera.") }
             return v
         }
         session.addInput(input)

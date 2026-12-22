@@ -84,7 +84,7 @@ struct HomeView: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(SkyBackground())
-            .navigationTitle("Rise")
+            .navigationTitle("Wake")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -133,6 +133,9 @@ struct HomeView: View {
             }
 
             if showWeather {
+                if weather.current != nil {
+                    Link("Weather by Open-Meteo", destination: URL(string: "https://open-meteo.com/")!).font(.caption)
+                }
                 Card(padding: 14) {
                     HStack {
                         Image(systemName: "bed.double.fill").foregroundStyle(.indigo)

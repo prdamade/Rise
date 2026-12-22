@@ -50,6 +50,21 @@ final class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegat
     private let manager = CLLocationManager()
     private var lastFetch: Date?
 
+    private var request: Task<Void, Never>?
+    private var enabled: Bool { UserDefaults.standard.bool(forKey: Keys.showWeather) }
+    private var allowed: Bool {
+        enabled && (manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways)
+    }
+
+    func reset() {
+        request?.cancel()
+        request = nil
+        manager.stopUpdatingLocation()
+        current = nil
+        lastFetch = nil
+        status = nil
+    }
+
     override init() {
         super.init()
         manager.delegate = self
@@ -57,13 +72,14 @@ final class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     func refresh(force: Bool = false) {
-        guard UserDefaults.standard.object(forKey: Keys.showWeather) as? Bool ?? false else { return }
+        guard enabled else { reset(); return }
         if !force, let l = lastFetch, Date().timeIntervalSince(l) < 30 * 60, current != nil { return }
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
         case .denied, .restricted:
-            status = "Location is off for Rise."
+            reset()
+            status = "Location is off for Wake."
         default:
             manager.requestLocation()
         }
@@ -71,28 +87,33 @@ final class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegat
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            let s = self.manager.authorizationStatus
-            if s == .authorizedWhenInUse || s == .authorizedAlways { self.manager.requestLocation() }
+            guard self.allowed else { self.reset(); return }
+            self.refresh()
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let loc = locations.last else { return }
+        guard let loc = locations.last, loc.horizontalAccuracy >= 0, CLLocationCoordinate2DIsValid(loc.coordinate) else { return }
         let lat = loc.coordinate.latitude, lon = loc.coordinate.longitude
-        Task { @MainActor in await self.fetch(lat: lat, lon: lon) }
+        Task { @MainActor in
+            guard self.allowed else { return }
+            self.request?.cancel()
+            self.request = Task { await self.fetch(lat: lat, lon: lon) }
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        Task { @MainActor in self.status = "Couldn't get location." }
+        Task { @MainActor in if self.allowed { self.status = "Couldn't get location." } }
     }
 
     private func fetch(lat: Double, lon: Double) async {
+        guard allowed, !Task.isCancelled else { return }
         let f = UserDefaults.standard.object(forKey: Keys.fahrenheit) as? Bool
             ?? (Locale.current.measurementSystem == .us)
         var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         c.queryItems = [
-            .init(name: "latitude", value: String(format: "%.3f", lat)),
-            .init(name: "longitude", value: String(format: "%.3f", lon)),
+            .init(name: "latitude", value: String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), lat)),
+            .init(name: "longitude", value: String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), lon)),
             .init(name: "current", value: "temperature_2m,weather_code"),
             .init(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
             .init(name: "forecast_days", value: "1"),
@@ -101,7 +122,13 @@ final class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegat
         ]
         guard let url = c.url else { return }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let config = URLSessionConfiguration.ephemeral
+            config.urlCache = nil
+            config.httpCookieStorage = nil
+            let session = URLSession(configuration: config)
+            defer { session.invalidateAndCancel() }
+            let (data, _) = try await session.data(from: url)
+            guard allowed, !Task.isCancelled else { return }
             struct Resp: Decodable {
                 struct Cur: Decodable { let temperature_2m: Double; let weather_code: Int }
                 struct Daily: Decodable { let temperature_2m_max: [Double]; let temperature_2m_min: [Double] }
@@ -116,7 +143,8 @@ final class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegat
             lastFetch = Date()
             status = nil
         } catch {
-            status = "Weather unavailable offline."
+            guard allowed, !Task.isCancelled else { return }
+            status = "Weather unavailable."
         }
     }
 }

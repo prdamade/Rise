@@ -35,7 +35,7 @@ enum SleepReminders {
     }
 }
 
-/// JSON backup of alarms, wake history and sleep, for moving to a new phone.
+/// Version 3 exports alarm settings only. Older files can still be restored.
 struct BackupFile: Codable {
     struct A: Codable {
         var id: UUID; var hour: Int; var minute: Int; var label: String; var isEnabled: Bool
@@ -52,7 +52,7 @@ struct BackupFile: Codable {
 
     struct Listening: Codable { var id: UUID; var sound: String; var start: Date; var end: Date }
 
-    var version = 2
+    var version = 3
     var exportedAt = Date()
     var alarms: [A]
     var wakes: [W]
@@ -62,30 +62,40 @@ struct BackupFile: Codable {
 
 @MainActor
 enum BackupService {
+    private static var exportURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Wake Alarms.json")
+    }
+
+    static func clearExports() throws {
+        let legacy = FileManager.default.temporaryDirectory.appendingPathComponent("Rise Backup.json")
+        for url in [legacy, exportURL] where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private static func redact(_ input: MissionConfig) -> MissionConfig {
+        var value = input
+        value.codeValue = nil
+        value.referenceImageID = nil
+        return value
+    }
+
     static func export() throws -> URL {
         let ctx = Persistence.context
-        let alarms = (try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []
-        let wakes = (try? ctx.fetch(FetchDescriptor<WakeRecord>())) ?? []
-        let sleep = (try? ctx.fetch(FetchDescriptor<SleepSession>())) ?? []
-        NoiseEngine.shared.checkpoint()
-        let listening = try ctx.fetch(FetchDescriptor<ListeningSession>())
+        let alarms = try ctx.fetch(FetchDescriptor<Alarm>())
         let file = BackupFile(
             alarms: alarms.map { BackupFile.A(id: $0.id, hour: $0.hour, minute: $0.minute, label: $0.label, isEnabled: $0.isEnabled,
                                        repeatDays: $0.repeatDays, soundID: $0.soundID, volume: $0.volume,
                                        gradualVolume: $0.gradualVolume, gradualSeconds: $0.gradualSeconds, vibrate: $0.vibrate,
                                        snoozeEnabled: $0.snoozeEnabled, snoozeMinutes: $0.snoozeMinutes, snoozeLimit: $0.snoozeLimit,
-                                       missions: $0.missions, smartWakeEnabled: $0.smartWakeEnabled,
+                                       missions: $0.missions.map(redact), smartWakeEnabled: $0.smartWakeEnabled,
                                        smartWindowMinutes: $0.smartWindowMinutes, createdAt: $0.createdAt) },
-            wakes: wakes.map { BackupFile.W(id: $0.id, alarmID: $0.alarmID, label: $0.label, scheduledAt: $0.scheduledAt,
-                                     dismissedAt: $0.dismissedAt, succeeded: $0.succeeded, snoozeCount: $0.snoozeCount,
-                                     missionSeconds: $0.missionSeconds, missionTypes: $0.missionTypes) },
-            sleep: sleep.map { BackupFile.S(id: $0.id, start: $0.start, end: $0.end, source: $0.source) },
-            listening: listening.map { BackupFile.Listening(id: $0.id, sound: $0.sound, start: $0.start, end: $0.end) })
+            wakes: [], sleep: [], listening: nil)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         enc.dateEncodingStrategy = .iso8601
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Rise Backup.json")
-        try enc.encode(file).write(to: url, options: .atomic)
+        let url = exportURL
+        try enc.encode(file).write(to: url, options: [.atomic, .completeFileProtection])
         return url
     }
 
@@ -97,6 +107,14 @@ enum BackupService {
         dec.dateDecodingStrategy = .iso8601
         let file = try dec.decode(BackupFile.self, from: Data(contentsOf: url))
         let ctx = Persistence.context
+        guard (1...3).contains(file.version), Set(file.alarms.map(\.id)).count == file.alarms.count,
+              file.alarms.allSatisfy({ alarm in
+                  (0...23).contains(alarm.hour) && (0...59).contains(alarm.minute)
+                    && alarm.repeatDays.allSatisfy { (1...7).contains($0) }
+                    && (0...1).contains(alarm.volume) && (1...1440).contains(alarm.snoozeMinutes)
+                    && (0...1440).contains(alarm.smartWindowMinutes)
+                    && alarm.missions.allSatisfy { $0.type.countRange.contains($0.count) }
+              }) else { throw CocoaError(.fileReadCorruptFile) }
         let haveA = Set(((try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []).map(\.id))
         let haveW = Set(((try? ctx.fetch(FetchDescriptor<WakeRecord>())) ?? []).map(\.id))
         let haveS = Set(((try? ctx.fetch(FetchDescriptor<SleepSession>())) ?? []).map(\.id))
@@ -108,7 +126,12 @@ enum BackupService {
             a.id = b.id; a.hour = b.hour; a.minute = b.minute; a.label = b.label; a.isEnabled = b.isEnabled
             a.repeatDays = b.repeatDays; a.soundID = b.soundID; a.volume = b.volume; a.gradualVolume = b.gradualVolume
             a.gradualSeconds = b.gradualSeconds; a.vibrate = b.vibrate; a.snoozeEnabled = b.snoozeEnabled
-            a.snoozeMinutes = b.snoozeMinutes; a.snoozeLimit = b.snoozeLimit; a.missions = b.missions
+            a.snoozeMinutes = b.snoozeMinutes; a.snoozeLimit = b.snoozeLimit; a.missions = b.missions.map { input in
+                var mission = input
+                if let id = mission.referenceImageID, MissionPhotos.load(id) == nil { mission.referenceImageID = nil }
+                return mission
+            }
+            if !a.missions.allSatisfy(\.isReady) { a.isEnabled = false }
             a.smartWakeEnabled = b.smartWakeEnabled; a.smartWindowMinutes = b.smartWindowMinutes; a.createdAt = b.createdAt
             ctx.insert(a); n += 1
         }
@@ -140,15 +163,31 @@ enum BackupService {
         return "Restored \(n) item\(n == 1 ? "" : "s")."
     }
 
-    static func deleteEverything() {
+    static func deleteEverything() throws {
         let ctx = Persistence.context
         NoiseEngine.shared.stop()
-        try? ctx.delete(model: ListeningSession.self)
-        try? ctx.delete(model: Alarm.self)
-        try? ctx.delete(model: WakeRecord.self)
-        try? ctx.delete(model: SleepSession.self)
-        try? ctx.save()
-        MissionPhotos.deleteAll()
-        try? WallpaperStore.shared.remove()
+        NoiseEngine.shared.trainHorn = false
+        AlarmAudio.shared.stopPreview()
+        HealthService.shared.reset()
+        UserDefaults.standard.removeObject(forKey: Keys.showWeather)
+        WeatherService.shared.reset()
+        guard !Persistence.temporary else { throw CocoaError(.fileReadUnknown) }
+        try ctx.delete(model: ListeningSession.self)
+        try ctx.delete(model: Alarm.self)
+        try ctx.delete(model: WakeRecord.self)
+        try ctx.delete(model: SleepSession.self)
+        try ctx.save()
+        AlarmEngine.shared.clearForDeletion()
+        if let bundle = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundle)
+            UserDefaults.standard.set(true, forKey: Keys.onboarded)
+        }
+        try clearExports()
+        try MissionPhotos.deleteAll()
+        try WallpaperStore.shared.remove()
+        let sounds = SoundLibrary.customDirectory
+        for url in try FileManager.default.contentsOfDirectory(at: sounds, includingPropertiesForKeys: nil) {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 }

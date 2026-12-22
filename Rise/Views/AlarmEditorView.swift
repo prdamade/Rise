@@ -133,7 +133,7 @@ struct AlarmEditorView: View {
                 } header: {
                     Text("Smart wake-up")
                 } footer: {
-                    Text("Tap “Start sleeping” in the Sleep tab at bedtime. Rise then rings gently at the end of an estimated 90-minute sleep cycle inside your window. Sleep stages are estimated from timing, not measured. Your regular alarm still rings at the set time if you're not up.")
+                    Text("Tap “Start sleeping” in Sleep. Wake uses a fixed 90-minute interval to suggest an earlier alarm within your window. It cannot detect sleep stages.")
                 }
 
                 Section {
