@@ -234,7 +234,7 @@ struct SettingsView: View {
             Button(role: .destructive) { confirmWipe = true } label: { Label("Delete all data", systemImage: "trash") }
             if let m = dataMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text("Privacy & data") } footer: {
-            Text("Alarm exports are readable JSON, including labels and sound names. History, sleep, photos, codes and audio files are omitted. After restoring, register photo and code missions again and check your sounds before enabling alarms. Older backups may contain sensitive data.")")
+            Text("Alarm exports are readable JSON, including labels and sound names. History, sleep, photos, codes and audio files are omitted. After restoring, register photo and code missions again and check your sounds before enabling alarms. Older backups may contain sensitive data.")
         }
     }
 

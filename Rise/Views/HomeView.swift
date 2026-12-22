@@ -279,7 +279,9 @@ struct AlarmRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
-                if alarm.isEnabled, let skip = alarm.skipUntil, skip > Date() {
+                if !alarm.missions.allSatisfy(\.isReady) {
+                    Text("Edit to register a photo or code").font(.caption.bold()).foregroundStyle(.orange)
+                } else if alarm.isEnabled, let skip = alarm.skipUntil, skip > Date() {
                     Text("Skipping \(skip.formatted(.dateTime.weekday(.abbreviated)))")
                         .font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 } else if alarm.isEnabled, let n = next {
@@ -296,6 +298,7 @@ struct AlarmRow: View {
                 refreshSchedule()
             }))
             .labelsHidden()
+            .disabled(!alarm.missions.allSatisfy(\.isReady))
             .accessibilityLabel("Alarm on")
         }
         .opacity(alarm.isEnabled ? 1 : 0.5)

@@ -157,6 +157,7 @@ struct AlarmEditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }.fontWeight(.semibold)
+                        .disabled(!missions.allSatisfy(\.isReady))
                 }
             }
             .sheet(isPresented: $addingMission) {
