@@ -1,0 +1,22 @@
+name: RiseUITests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  # No host app: the tests drive whichever Wake build is installed, so they can also check an upgrade.
+  RiseUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Flows.swift]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.rise.alarm.uitests
+schemes:
+  RiseUITests:
+    build:
+      targets:
+        RiseUITests: [test]
+    test:
+      targets: [RiseUITests]

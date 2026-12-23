@@ -1,0 +1,84 @@
+name: Simulator tests
+
+on:
+  push:
+    branches: [alarm-upgrade]
+  workflow_dispatch:
+
+jobs:
+  flows:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      BASELINE: 5ab6e0a316478b8eedbaf64fa4ed61341ec20939
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Use the newest Xcode and install XcodeGen
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Build the previous and the new version
+        run: |
+          build() {
+            (cd "$1" && xcodegen generate -q && xcodebuild -project Rise.xcodeproj -scheme Rise -configuration Debug \
+              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/$2" \
+              CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build 2>&1 | tee "$RUNNER_TEMP/$2.log" | grep -E "error:|BUILD (SUCCEEDED|FAILED)")
+            test -d "$RUNNER_TEMP/$2/Build/Products/Debug-iphonesimulator/Rise.app"
+          }
+          git worktree add "$RUNNER_TEMP/baseline" "$BASELINE"
+          build "$RUNNER_TEMP/baseline" old
+          build "$PWD" new
+
+      - name: Start a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys,re
+          d=json.load(sys.stdin)['devices']
+          best=max((tuple(map(int,re.findall(r'\d+',k.split('iOS')[-1]))),x['name'],x['udid']) for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone'))
+          print(best,file=sys.stderr); print(best[2])")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b | tail -1
+          cd Tests/UI && xcodegen generate -q
+          xcodebuild build-for-testing -project RiseUITests.xcodeproj -scheme RiseUITests -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/tests" 2>&1 | grep -E "error:|TEST BUILD"
+
+      - name: Save an alarm in the previous version, then upgrade
+        run: |
+          cat > "$RUNNER_TEMP/flows.sh" <<'S'
+          set -o pipefail
+          cd Tests/UI
+          args=(); for t in "${@:2}"; do args+=("-only-testing:RiseUITests/$t"); done
+          xcodebuild test-without-building -project RiseUITests.xcodeproj -scheme RiseUITests -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/tests" -resultBundlePath "$RUNNER_TEMP/results/$1.xcresult" "${args[@]}" 2>&1 \
+            | tee "$RUNNER_TEMP/$1.txt" | grep -vE "^\s+t = |^$" | tail -n 400
+          S
+          mkdir -p "$RUNNER_TEMP/results"
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/old/Build/Products/Debug-iphonesimulator/Rise.app"
+          bash "$RUNNER_TEMP/flows.sh" seed A_Seed
+          xcrun simctl terminate "$UDID" com.rise.alarm || true
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/new/Build/Products/Debug-iphonesimulator/Rise.app"
+          xcrun simctl privacy "$UDID" grant microphone com.rise.alarm
+
+      - name: Screens and upgrade
+        run: bash "$RUNNER_TEMP/flows.sh" screens B_Screens
+
+      - name: Real rings, safety hold, wake-up check and follow-ups
+        if: success() || failure()
+        run: bash "$RUNNER_TEMP/flows.sh" rings C_Rings
+
+      - name: Crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/Rise*.ips; do [ -f "$f" ] && { echo "== $f"; head -c 6000 "$f"; }; done; true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator-results
+          path: ${{ runner.temp }}/results
