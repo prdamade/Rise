@@ -11,6 +11,27 @@ struct SoundPickerView: View {
 
     var body: some View {
         List {
+            Section {
+                Button {
+                    Haptics.selection()
+                    audio.stopPreview()
+                    selection = SoundChoice.random
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "shuffle.circle.fill").font(.title2).foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Surprise me").foregroundStyle(.primary)
+                            Text(favorites.count >= 2 ? "A different favorite each day" : "A different sound each day. Star two or more to choose from.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if selection == SoundChoice.random {
+                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold)
+                        }
+                    }
+                }
+                .accessibilityAddTraits(selection == SoundChoice.random ? .isSelected : [])
+            }
             if !favorites.isEmpty {
                 Section("Favorites") {
                     ForEach(SoundLibrary.all.filter { favorites.contains($0.id) }) { row($0) }
@@ -28,13 +49,13 @@ struct SoundPickerView: View {
                     .onDelete { idx in
                         for i in idx { SoundLibrary.deleteCustom(customs[i].id) }
                         customs = SoundLibrary.custom
-                        if !SoundLibrary.all.contains(where: { $0.id == selection }) { selection = "classic" }
+                        if selection != SoundChoice.random, !SoundLibrary.all.contains(where: { $0.id == selection }) { selection = "classic" }
                     }
                 Button { importing = true } label: { Label("Import a sound…", systemImage: "square.and.arrow.down") }
             } header: {
                 Label(SoundCategory.custom.rawValue, systemImage: SoundCategory.custom.icon)
             } footer: {
-                Text(message ?? "Start with low volume. Only import audio you have permission to use. For the lock-screen alarm, iOS plays .wav, .caf or .aiff files up to 30 seconds. Longer sounds play in full inside Wake.")
+                Text(message ?? "Start with low volume. Only import audio you have permission to use. iOS plays up to 30 seconds on the Lock Screen, so longer files are trimmed there. They play in full inside Wake.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -49,9 +70,8 @@ struct SoundPickerView: View {
                     customs = SoundLibrary.custom
                     selection = id
                     let dur = SoundLibrary.duration(of: id)
-                    let ext = url.pathExtension.lowercased()
-                    if dur > 30 || !["wav", "caf", "aif", "aiff"].contains(ext) {
-                        message = "Imported. Note: the system alarm will use a default sound for this file (too long or unsupported format); it plays fully in the app."
+                    if dur > 30 {
+                        message = "Imported. The Lock Screen alarm uses the first 29 seconds. Inside Wake it plays in full."
                     } else {
                         message = "Imported \(url.lastPathComponent)."
                     }

@@ -16,6 +16,19 @@ struct HomeView: View {
 
     @State private var editing: Alarm?
     @State private var creating = false
+    @State private var quick = false
+    @State private var lockedNotice = false
+    @AppStorage(Keys.customOrder) private var customOrder = false
+    @ObservedObject private var check = WakeCheckCenter.shared
+
+    /// Quick alarms first, then by time or in your own order.
+    private var ordered: [Alarm] {
+        alarms.sorted { a, b in
+            if a.isQuick != b.isQuick { return a.isQuick }
+            if customOrder, a.sortIndex != b.sortIndex { return a.sortIndex < b.sortIndex }
+            return (a.hour, a.minute, a.createdAt) < (b.hour, b.minute, b.createdAt)
+        }
+    }
 
     private var streak: Int {
         var n = 0
@@ -32,6 +45,13 @@ struct HomeView: View {
                     header
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                }
+                if let waiting = check.waiting {
+                    Section {
+                        WakeCheckCard(check: waiting)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
                 }
                 if onVacation {
                     Section {
@@ -52,10 +72,11 @@ struct HomeView: View {
                     if alarms.isEmpty {
                         emptyState
                     } else {
-                        ForEach(alarms) { alarm in
+                        ForEach(ordered) { alarm in
                             AlarmRow(alarm: alarm, next: engine.nextRing(for: alarm.id))
                                 .contentShape(Rectangle())
-                                .onTapGesture { editing = alarm }
+                                .onTapGesture { edit(alarm) }
+                                .moveDisabled(!customOrder || alarm.isQuick)
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) { delete(alarm) } label: { Label("Delete", systemImage: "trash") }
                                     Button { duplicate(alarm) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
@@ -68,7 +89,7 @@ struct HomeView: View {
                                     }
                                 }
                                 .contextMenu {
-                                    Button { editing = alarm } label: { Label("Edit", systemImage: "pencil") }
+                                    Button { edit(alarm) } label: { Label("Edit", systemImage: "pencil") }
                                     Button { duplicate(alarm) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                                     if !alarm.isOneTime {
                                         Button { skipNext(alarm) } label: { Label("Skip next ring", systemImage: "forward.end.fill") }
@@ -76,9 +97,26 @@ struct HomeView: View {
                                     Button(role: .destructive) { delete(alarm) } label: { Label("Delete", systemImage: "trash") }
                                 }
                         }
+                        .onMove(perform: customOrder ? move : nil)
                     }
                 } header: {
-                    if !alarms.isEmpty { Text("Alarms") }
+                    if !alarms.isEmpty {
+                        HStack {
+                            Text("Alarms")
+                            Spacer()
+                            Menu {
+                                Picker("Order", selection: $customOrder) {
+                                    Text("By time").tag(false)
+                                    Text("My order").tag(true)
+                                }
+                            } label: {
+                                Label("Order", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 32)
+                            }
+                            .textCase(nil)
+                        }
+                    }
+                } footer: {
+                    if customOrder && alarms.count > 1 { Text("Touch and hold an alarm, then drag it.") }
                 }
             }
             .listStyle(.insetGrouped)
@@ -87,9 +125,9 @@ struct HomeView: View {
             .navigationTitle("Wake")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Haptics.tap()
-                        creating = true
+                    Menu {
+                        Button { creating = true } label: { Label("Alarm", systemImage: "alarm") }
+                        Button { quick = true } label: { Label("Quick alarm", systemImage: "timer") }
                     } label: {
                         Image(systemName: "plus.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
                     }
@@ -98,6 +136,12 @@ struct HomeView: View {
             }
             .sheet(item: $editing) { a in AlarmEditorView(alarm: a) }
             .sheet(isPresented: $creating) { AlarmEditorView(alarm: nil) }
+            .sheet(isPresented: $quick) { QuickAlarmView() }
+            .alert("Locked until it rings", isPresented: $lockedNotice) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Edit lock is on, so this alarm can't be changed this close to its time.")
+            }
             .onAppear { weather.refresh() }
         }
     }
@@ -203,7 +247,7 @@ struct HomeView: View {
             Text("Create one and add a wake-up mission so you can't snooze through it.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("Create Alarm") { creating = true }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.filled)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
@@ -211,8 +255,30 @@ struct HomeView: View {
 
     // MARK: Actions
 
+    private func locked(_ a: Alarm) -> Bool {
+        guard engine.isLocked(a) else { return false }
+        Haptics.error()
+        lockedNotice = true
+        return true
+    }
+
+    private func edit(_ a: Alarm) {
+        // Quick alarms can only be turned off or deleted.
+        guard !a.isQuick, !locked(a) else { return }
+        editing = a
+    }
+
+    private func move(_ from: IndexSet, _ to: Int) {
+        var list = ordered
+        list.move(fromOffsets: from, toOffset: to)
+        for (i, a) in list.enumerated() { a.sortIndex = i }
+        try? context.save()
+    }
+
     private func delete(_ a: Alarm) {
+        guard !locked(a) else { return }
         Haptics.medium()
+        engine.forget(a.id)
         context.delete(a)
         try? context.save()
         refreshSchedule()
@@ -224,6 +290,8 @@ struct HomeView: View {
         c.soundID = a.soundID; c.volume = a.volume; c.gradualVolume = a.gradualVolume
         c.gradualSeconds = a.gradualSeconds; c.vibrate = a.vibrate; c.snoozeEnabled = a.snoozeEnabled
         c.snoozeMinutes = a.snoozeMinutes; c.snoozeLimit = a.snoozeLimit; c.missions = a.missions
+        c.wakeCheckMinutes = a.wakeCheckMinutes; c.autoStopMinutes = a.autoStopMinutes; c.extraLoud = a.extraLoud
+        c.sortIndex = a.sortIndex
         c.smartWakeEnabled = a.smartWakeEnabled; c.smartWindowMinutes = a.smartWindowMinutes
         c.isEnabled = false
         context.insert(c)
@@ -232,6 +300,7 @@ struct HomeView: View {
     }
 
     private func skipNext(_ a: Alarm) {
+        guard !locked(a) else { return }
         if let next = a.nextOccurrences(after: Date(), count: 1).first {
             a.skipUntil = next
             try? context.save()
@@ -244,6 +313,7 @@ struct HomeView: View {
 struct AlarmRow: View {
     @Bindable var alarm: Alarm
     let next: FireEvent?
+    @State private var lockedNotice = false
 
     private var timeParts: (String, String) {
         var c = DateComponents(); c.hour = alarm.hour; c.minute = alarm.minute
@@ -269,21 +339,22 @@ struct AlarmRow: View {
                         .monospacedDigit()
                     Text(timeParts.1).font(.title3.weight(.semibold))
                 }
-                Text([alarm.displayLabel, alarm.repeatDays.repeatSummary].joined(separator: " · "))
+                Text([alarm.displayLabel, alarm.isQuick ? "Once" : alarm.repeatDays.repeatSummary].joined(separator: " · "))
                     .font(.subheadline.weight(.medium))
                 HStack(spacing: 8) {
-                    Label(SoundLibrary.sound(alarm.soundID).name, systemImage: "speaker.wave.2.fill")
+                    Label(SoundLibrary.name(alarm.soundID), systemImage: "speaker.wave.2.fill")
                     ForEach(alarm.missions) { m in Image(systemName: m.type.icon) }
+                    if alarm.wakeCheckMinutes > 0 { Image(systemName: "checkmark.circle") }
                     if alarm.smartWakeEnabled { Image(systemName: "sparkles") }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
                 if !alarm.missions.allSatisfy(\.isReady) {
-                    Text("Edit to register a photo or code").font(.caption.bold()).foregroundStyle(.orange)
+                    Text("Edit to register a photo or code").font(.caption.bold()).foregroundStyle(Color.warningText)
                 } else if alarm.isEnabled, let skip = alarm.skipUntil, skip > Date() {
                     Text("Skipping \(skip.formatted(.dateTime.weekday(.abbreviated)))")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                        .font(.caption.weight(.semibold)).foregroundStyle(Color.warningText)
                 } else if alarm.isEnabled, let n = next {
                     Text("Rings \(n.date.countdownString)")
                         .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -291,7 +362,21 @@ struct AlarmRow: View {
             }
             Spacer()
             Toggle("", isOn: Binding(get: { alarm.isEnabled }, set: { v in
+                if !v, AlarmEngine.shared.isLocked(alarm) {
+                    Haptics.error()
+                    lockedNotice = true
+                    return
+                }
                 Haptics.selection()
+                if !v {
+                    AlarmEngine.shared.forget(alarm.id)
+                    if alarm.isQuick {
+                        alarm.modelContext?.delete(alarm)
+                        try? Persistence.context.save()
+                        refreshSchedule()
+                        return
+                    }
+                }
                 alarm.isEnabled = v
                 if v { alarm.skipUntil = nil }
                 try? alarm.modelContext?.save()
@@ -300,6 +385,11 @@ struct AlarmRow: View {
             .labelsHidden()
             .disabled(!alarm.missions.allSatisfy(\.isReady))
             .accessibilityLabel("Alarm on")
+        }
+        .alert("Locked until it rings", isPresented: $lockedNotice) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Edit lock is on, so this alarm can't be switched off this close to its time.")
         }
         .opacity(alarm.isEnabled ? 1 : 0.5)
         .padding(.vertical, 6)

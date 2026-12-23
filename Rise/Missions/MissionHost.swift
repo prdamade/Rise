@@ -110,6 +110,7 @@ struct MissionView: View {
         case .steps: StepMissionView(config: config, activity: activity, complete: complete)
         case .squats: SquatMissionView(config: config, activity: activity, complete: complete)
         case .puzzle: PuzzleMissionView(config: config, activity: activity, complete: complete)
+        case .oddTile: OddTileMissionView(config: config, activity: activity, complete: complete)
         case .barcode: BarcodeMissionView(config: config, activity: activity, complete: complete)
         case .photo: PhotoMissionView(config: config, activity: activity, complete: complete)
         }

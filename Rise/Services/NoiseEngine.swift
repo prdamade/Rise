@@ -29,6 +29,7 @@ final class NoiseEngine: ObservableObject {
     private var sessions: [SleepSound: ListeningSession] = [:]
     private var checkpointTask: Task<Void, Never>?
     private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
 
     private init() {
         interruptionObserver = NotificationCenter.default.addObserver(
@@ -37,6 +38,15 @@ final class NoiseEngine: ObservableObject {
             guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   value == AVAudioSession.InterruptionType.began.rawValue else { return }
             Task { @MainActor in self?.stop() }
+        }
+        // Starting to listen for snoring changes the audio setup and pauses this engine. Pick the sound up again.
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.levels.isEmpty, !self.engine.isRunning else { return }
+                try? self.engine.start()
+            }
         }
     }
 
@@ -82,9 +92,7 @@ final class NoiseEngine: ObservableObject {
         playbackError = nil
         if levels.isEmpty {
             do {
-                let audio = AVAudioSession.sharedInstance()
-                try audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                try audio.setActive(true)
+                try SleepAudioSession.activate(options: [.mixWithOthers])
                 let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
                 let rate = sr > 0 ? sr : 44_100
                 let source = SleepMixer(sampleRate: rate)

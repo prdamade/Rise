@@ -28,6 +28,11 @@ enum Keys {
     static let largeMissionText = "largeMissionText"
     static let missionEscape = "missionEscape"
     static let autoLogSleep = "autoLogSleep"
+    static let missionVolume = "missionVolume"      // 0...1 share of the alarm volume
+    static let editLock = "editLockMinutes"         // 0 = off
+    static let recordSnoring = "recordSnoring"
+    static let clipDays = "clipDays"
+    static let customOrder = "customOrder"
 }
 
 enum AppSettings {
@@ -51,6 +56,10 @@ enum AppSettings {
     static var windDownMinutes: Int { d.object(forKey: Keys.windDownMinutes) as? Int ?? 30 }
     static var bedtimeReminder: Bool { d.object(forKey: Keys.bedtimeReminder) as? Bool ?? false }
     static var missionEscape: Bool { d.object(forKey: Keys.missionEscape) as? Bool ?? true }
+    static var missionVolume: Double { d.object(forKey: Keys.missionVolume) as? Double ?? 0.25 }
+    static var editLock: Int { d.integer(forKey: Keys.editLock) }
+    static var recordSnoring: Bool { d.bool(forKey: Keys.recordSnoring) }
+    static var clipDays: Int { d.object(forKey: Keys.clipDays) as? Int ?? 7 }
     static var autoLogSleep: Bool { d.object(forKey: Keys.autoLogSleep) as? Bool ?? true }
 
     static var favoriteSounds: Set<String> {
@@ -63,18 +72,22 @@ enum AccentTheme: String, CaseIterable, Identifiable {
     case sunrise, indigo, ocean, mint, rose, graphite
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
-    var color: Color {
+    private var hex: (light: UInt32, dark: UInt32) {
         switch self {
-        case .sunrise: return Color(red: 1.00, green: 0.55, blue: 0.20)
-        case .indigo: return Color(red: 0.39, green: 0.38, blue: 0.95)
-        case .ocean: return Color(red: 0.10, green: 0.56, blue: 0.95)
-        case .mint: return Color(red: 0.16, green: 0.76, blue: 0.62)
-        case .rose: return Color(red: 0.96, green: 0.33, blue: 0.47)
-        case .graphite: return Color(red: 0.45, green: 0.47, blue: 0.52)
+        case .sunrise: return (0xB54F00, 0xFF8C33)
+        case .indigo: return (0x5A57F1, 0x8B89F5)
+        case .ocean: return (0x0B6FC4, 0x2F99F3)
+        case .mint: return (0x1A7A64, 0x29C29E)
+        case .rose: return (0xD90D3A, 0xF66383)
+        case .graphite: return (0x686D78, 0x90959F)
         }
     }
+    /// Text, icons and tints on a card or page.
+    var color: Color { .adaptive(light: hex.light, dark: hex.dark) }
+    /// Behind white text or icons. The same in light and dark.
+    var fill: Color { Color(hex: hex.light) }
     var gradient: LinearGradient {
-        LinearGradient(colors: [color, color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [fill, fill.mix(black: 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
     static var current: AccentTheme {
         AccentTheme(rawValue: UserDefaults.standard.string(forKey: Keys.accent) ?? "") ?? .sunrise

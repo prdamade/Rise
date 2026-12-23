@@ -13,6 +13,10 @@ struct SleepView: View {
 
     @State private var range = 7
     @State private var timerMinutes = 30
+    @AppStorage(Keys.recordSnoring) private var recordSnoring = false
+    @ObservedObject private var recorder = NightRecorder.shared
+    @Query private var reports: [NightReport]
+    @Query private var wakes: [WakeRecord]
 
     private var open: SleepSession? { sessions.first { $0.end == nil } }
     private var finished: [SleepSession] { sessions.filter { $0.end != nil } }
@@ -22,6 +26,7 @@ struct SleepView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     tonightCard
+                    lastNightCard
                     soundsCard
                     reportCard
                     NavigationLink {
@@ -74,8 +79,10 @@ struct SleepView: View {
                         }
                     }
                     Button {
+                        recorder.stop(reason: "")
                         o.end = Date()
                         try? context.save()
+                        Task { await SnoreAnalyzer.shared.run() }
                         HealthService.shared.save(session: o)
                         Haptics.success()
                         refreshSchedule()
@@ -83,8 +90,15 @@ struct SleepView: View {
                         Label("I'm awake", systemImage: "sun.max.fill")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.filled)
+                    if recorder.isListening {
+                        Label("Listening for snoring · \(recorder.clipCount) sound\(recorder.clipCount == 1 ? "" : "s") so far", systemImage: "mic.fill")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("Stop listening") { recorder.stop(reason: "You stopped listening") }.font(.footnote)
+                    }
                     Button("Cancel tracking", role: .destructive) {
+                        recorder.stop(reason: "")
+                        NightClips.deleteNight(sessionID: o.id)
                         context.delete(o)
                         try? context.save()
                         refreshSchedule()
@@ -92,20 +106,49 @@ struct SleepView: View {
                     .font(.footnote)
                 } else {
                     Button {
-                        context.insert(SleepSession(start: Date()))
+                        let night = SleepSession(start: Date())
+                        context.insert(night)
                         try? context.save()
+                        if recordSnoring { Task { await recorder.start(session: night) } }
                         Haptics.medium()
                         refreshSchedule()   // enables smart wake rings
                     } label: {
                         Label("Start sleeping", systemImage: "moon.zzz.fill")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.indigo)
-                    Text("Tracks how long you sleep and powers smart wake-up. Dismissing your alarm ends tracking automatically.")
+                    .buttonStyle(.filled)
+                    Toggle("Listen for snoring", isOn: $recordSnoring)
+                    Text(recordSnoring
+                         ? "Keep your iPhone near the bed and on the charger. Louder moments are saved as short clips, and only snoring is kept. If someone shares your room, let them know."
+                         : "Tracks how long you sleep and powers smart wake-up. Dismissing your alarm ends tracking automatically.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let message = recorder.message {
+                    Text(message).font(.footnote).foregroundStyle(Color.warningText)
+                }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var lastNightCard: some View {
+        if open == nil, let last = finished.first(where: { $0.source != "health" }), let end = last.end, end > Date().addingTimeInterval(-86_400) {
+            let night = NightSummary(last, sessions: sessions, reports: reports, wakes: wakes)
+            NavigationLink { NightDetailView(session: last) } label: {
+                Card {
+                    HStack(spacing: 16) {
+                        ScoreRing(score: night.score?.total, tint: AccentTheme.current.color, size: 72)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Last night").font(.headline)
+                            Text(last.duration.hoursMinutes).foregroundStyle(.secondary)
+                            if let snoring = night.snoring { Text("Snoring: \(snoring)").font(.footnote).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -296,7 +339,7 @@ struct SleepHistoryView: View {
                 ContentUnavailableView("No sleep logged", systemImage: "bed.double")
             }
             ForEach(sessions) { s in
-                HStack {
+                NavigationLink { NightDetailView(session: s) } label: { HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(s.start.formatted(.dateTime.weekday(.wide).month().day())).font(.headline)
                         Text("\(s.start.formatted(date: .omitted, time: .shortened)) – \(s.end?.formatted(date: .omitted, time: .shortened) ?? "now")")
@@ -309,10 +352,15 @@ struct SleepHistoryView: View {
                             Label("Health", systemImage: "heart.fill").font(.caption2).foregroundStyle(.pink)
                         }
                     }
-                }
+                } }
+                .disabled(s.end == nil)
             }
             .onDelete { idx in
-                for i in idx { context.delete(sessions[i]) }
+                for i in idx {
+                    if sessions[i].end == nil { NightRecorder.shared.stop(reason: "") }
+                    NightClips.deleteNight(sessionID: sessions[i].id)
+                    context.delete(sessions[i])
+                }
                 try? context.save()
             }
         }

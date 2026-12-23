@@ -2,6 +2,8 @@ build/
 *.xcodeproj/
 Rise/Info.plist
 Rise/Wake.entitlements
+RiseWidget/Info.plist
+RiseWidget/RiseWidget.entitlements
 .DS_Store
 Payload/
 *.ipa

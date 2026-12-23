@@ -52,6 +52,24 @@ struct RenderChecks {
         CGImageDestinationAddImage(still, sheet, nil)
         precondition(CGImageDestinationFinalize(still))
 
+        let parts = VStack(spacing: 24) {
+            Button("Start sleeping") {}.buttonStyle(FilledButtonStyle(fill: Color(hex: 0xB54F00)))
+            HoldToStopButton {}
+            HStack(spacing: 24) {
+                CountdownRing(remaining: 64, total: 100, tint: .white)
+                ScoreRing(score: 86, tint: .white)
+                ScoreRing(score: nil, tint: .white)
+            }
+            MoodPicker(selection: .constant(4))
+        }
+        .foregroundStyle(.white)
+        .padding(24)
+        .frame(width: 460)
+        .background(LinearGradient(colors: [Color(hex: 0xB54F00), .black], startPoint: .top, endPoint: .bottom))
+        let kit = CGImageDestinationCreateWithURL(output.appendingPathComponent("Components.png") as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(kit, render(parts, scale: 2), nil)
+        precondition(CGImageDestinationFinalize(kit))
+
         let gif = output.appendingPathComponent("Wrapped.gif")
         let images = CGImageDestinationCreateWithURL(gif as CFURL, UTType.gif.identifier as CFString, 120, nil)!
         let loop = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]]

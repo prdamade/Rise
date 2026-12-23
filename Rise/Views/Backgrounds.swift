@@ -294,7 +294,7 @@ private struct WallpaperPreview: View {
                     Toggle("Show at app intensity", isOn: $softened)
                     Button(action: apply) {
                         Text("Use wallpaper").bold().frame(maxWidth: .infinity, minHeight: 36)
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.filled)
                 }
                 .padding(16)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))

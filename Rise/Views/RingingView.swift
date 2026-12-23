@@ -15,7 +15,11 @@ struct RingingView: View {
     @State private var missionStart: Date?
     @State private var missionSeconds: Double = 0
     @State private var pulse = false
-    @State private var lastSleep: TimeInterval?
+    @State private var lastSleep: SleepSession?
+    @State private var beganAt = Date()
+    @State private var record: WakeRecord?
+    @State private var mood = 0
+    @ObservedObject private var check = WakeCheckCenter.shared
 
     var body: some View {
         ZStack {
@@ -28,10 +32,14 @@ struct RingingView: View {
         }
         .onAppear(perform: begin)
         .onDisappear { AlarmAudio.shared.stop() }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in
+            guard phase != .done, !session.isPreview, let s = snapshot else { return }
+            if s.autoStopMinutes > 0, Date().timeIntervalSince(beganAt) >= Double(s.autoStopMinutes) * 60 {
+                router.giveUp(session)
+                return
+            }
             // Keep pushing the safety ring forward while the user is still here.
-            guard phase != .done, !session.isPreview, !(snapshot?.missions.isEmpty ?? true) else { return }
-            Task { await AlarmEngine.shared.armBackup(for: session.event) }
+            if !s.missions.isEmpty { Task { await AlarmEngine.shared.keepBackup(for: session.event) } }
         }
     }
 
@@ -73,6 +81,11 @@ struct RingingView: View {
             Text(snapshot?.label ?? "Alarm")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.85))
+            if session.event.kind == .recheck {
+                Text("No answer to your wake-up check, so here we go again.")
+                    .font(.footnote).foregroundStyle(.white.opacity(0.8))
+                    .multilineTextAlignment(.center).padding(.horizontal)
+            }
             if session.event.kind == .smart {
                 Label("Early alarm based on your sleep timer.", systemImage: "sparkles")
                     .font(.footnote).foregroundStyle(.white.opacity(0.7))
@@ -123,12 +136,12 @@ struct RingingView: View {
                 if session.isPreview {
                     Button("Close") { router.close() }.foregroundStyle(.white.opacity(0.8))
                 } else {
-                    Button("Stop for safety") { router.endForSafety(session) }
-                        .foregroundStyle(.white).frame(minHeight: 44)
+                    HoldToStopButton { router.endForSafety(session) }
                 }
                 Spacer()
-                Image(systemName: "speaker.wave.1.fill").foregroundStyle(.white.opacity(0.6))
-                    .accessibilityLabel("Alarm volume lowered during mission")
+                Image(systemName: AppSettings.missionVolume == 0 ? "speaker.slash.fill" : "speaker.wave.1.fill")
+                    .foregroundStyle(.white.opacity(0.7))
+                    .accessibilityLabel(AppSettings.missionVolume == 0 ? "Alarm muted during mission" : "Alarm at mission volume")
             }
             .padding(.horizontal)
             MissionHost(missions: snapshot?.missions ?? [],
@@ -150,7 +163,7 @@ struct RingingView: View {
             VStack(spacing: 22) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 72))
-                    .foregroundStyle(.white, AccentTheme.current.color)
+                    .foregroundStyle(.white, AccentTheme.current.fill)
                     .symbolEffect(.bounce, value: phase == .done)
                     .padding(.top, 50)
                 Text(Quotes.greeting())
@@ -162,8 +175,11 @@ struct RingingView: View {
                     if missionSeconds > 0 {
                         infoRow("timer", "Mission time", "\(Int(missionSeconds))s")
                     }
+                    if let c = check.waiting, !session.isPreview {
+                        infoRow("checkmark.circle", "Wake-up check in", Self.clock(c.due.timeIntervalSince(check.now)))
+                    }
                     if let s = lastSleep {
-                        infoRow("bed.double.fill", "Sleep logged", s.hoursMinutes)
+                        infoRow("bed.double.fill", "Sleep logged", s.duration.hoursMinutes)
                     }
                     if showWeather, let w = weather.current {
                         infoRow(w.symbol, w.summary, "\(Int(w.temperature.rounded()))\(w.unit) · H \(Int(w.high.rounded()))° L \(Int(w.low.rounded()))°")
@@ -171,6 +187,20 @@ struct RingingView: View {
                     }
                 }
                 .padding(.horizontal, 24)
+
+                if let s = lastSleep { MorningSleepCard(session: s).padding(.horizontal, 24) }
+                if record != nil || session.isPreview {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("How do you feel?").font(.headline)
+                        MoodPicker(selection: $mood)
+                    }
+                    .padding(.horizontal, 24)
+                    .onChange(of: mood) { _, value in
+                        Haptics.selection()
+                        record?.mood = value
+                        try? Persistence.context.save()
+                    }
+                }
 
                 if showQuotes {
                     Text("“\(Quotes.today)”")
@@ -206,10 +236,16 @@ struct RingingView: View {
         .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds.rounded(.up)))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
     // MARK: Logic
 
     private var canSnooze: Bool {
-        guard let s = snapshot, s.snoozeEnabled else { return false }
+        // A missed wake-up check has used up its second chance.
+        guard session.event.kind != .recheck, let s = snapshot, s.snoozeEnabled else { return false }
         return s.snoozeLimit == 0 || session.event.snoozes < s.snoozeLimit
     }
 
@@ -226,14 +262,22 @@ struct RingingView: View {
             snapshot = AlarmSnapshot(a)
         }
         guard let s = snapshot else { router.close(); return }
-        if !session.isPreview { NoiseEngine.shared.stop() }
+        beganAt = Date()
+        if !session.isPreview {
+            NightRecorder.shared.stop(reason: "")
+            NoiseEngine.shared.stop()
+        }
         // Smart wake rings gently.
-        let sound = session.event.kind == .smart ? "sunrise" : s.soundID
+        let sound = session.event.kind == .smart ? "sunrise"
+            : SystemSounds.soundID(for: s.soundID, alarmID: session.event.alarmID, date: session.event.occurrence)
         let ramp = session.event.kind == .smart ? 60 : s.gradualSeconds
-        AlarmAudio.shared.start(soundID: sound, volume: s.volume, gradualSeconds: ramp, vibrate: s.vibrate)
+        AlarmAudio.shared.start(soundID: sound, volume: s.volume, gradualSeconds: ramp, vibrate: s.vibrate,
+                               loud: s.extraLoud && session.event.kind != .smart)
+        // The app is ringing now, so the system alert can stop.
+        if !session.isPreview { AlarmEngine.shared.silenceSystem(for: session.event) }
         if !session.isPreview && !s.missions.isEmpty {
             // If Wake is closed before the mission is done, the alarm rings again.
-            Task { await AlarmEngine.shared.armBackup(for: session.event) }
+            Task { await AlarmEngine.shared.keepBackup(for: session.event) }
         }
         if !session.isPreview { WeatherService.shared.refresh() }
     }
@@ -259,10 +303,10 @@ struct RingingView: View {
         missionSeconds = missionStart.map { Date().timeIntervalSince($0) } ?? 0
         let ctx = Persistence.context
         let types = (snapshot?.missions ?? []).map(\.type.rawValue)
-        router.finish(session: session, missionSeconds: missionSeconds, missionTypes: types)
+        record = router.finish(session: session, missionSeconds: missionSeconds, missionTypes: types)
         let sessions = (try? ctx.fetch(FetchDescriptor<SleepSession>(sortBy: [SortDescriptor(\.start, order: .reverse)]))) ?? []
-        if let last = sessions.first, let end = last.end, Date().timeIntervalSince(end) < 600 {
-            lastSleep = last.duration
+        if !session.isPreview, let last = sessions.first, let end = last.end, Date().timeIntervalSince(end) < 600 {
+            lastSleep = last
         }
         Haptics.success()
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = .done }

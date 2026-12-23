@@ -124,7 +124,7 @@ struct PhotoWallpaperPicker: View {
                           systemImage: "photo.on.rectangle.angled")
                 }.frame(maxWidth: .infinity, minHeight: 36)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.filled)
             .disabled(loading)
             Text("Wake keeps one copy on this device. Your photo stays out of shared recaps and JSON backups.")
                 .font(.footnote).foregroundStyle(.secondary)

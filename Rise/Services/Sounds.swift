@@ -53,6 +53,27 @@ enum SoundLibrary {
         s("siren", "Siren", .loud),
         s("klaxon", "Klaxon", .loud),
         s("fire", "Fire Drill", .loud),
+        s("kitchen", "Kitchen Timer", .classic),
+        s("rotary", "Rotary Phone", .classic),
+        s("clocktower", "Clock Tower", .classic),
+        s("oven", "Oven Beep", .classic),
+        s("strings", "Folk Strings", .gentle),
+        s("glassbowl", "Glass Bowls", .gentle),
+        s("warmlight", "Warm Light", .gentle),
+        s("kalimba", "Kalimba", .gentle),
+        s("garden", "Garden Birds", .nature),
+        s("crickets", "Night Crickets", .nature),
+        s("rooster", "Rooster", .nature),
+        s("windchime", "Wind Chimes", .nature),
+        s("neon", "Neon", .electronic),
+        s("nightdrive", "Night Drive", .electronic),
+        s("glitter", "Glitter", .electronic),
+        s("liftoff", "Lift Off", .electronic),
+        s("evacuate", "Evacuate", .loud),
+        s("trainhorn", "Train Horn", .loud),
+        s("yelp", "Yelp", .loud),
+        s("drumline", "Drumline", .loud),
+        s("schoolbell", "School Bell", .loud),
     ]
 
     private static func s(_ id: String, _ name: String, _ c: SoundCategory) -> AlarmSound {
@@ -69,7 +90,7 @@ enum SoundLibrary {
 
     static var custom: [AlarmSound] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: customDirectory.path)) ?? []
-        return files.sorted().map {
+        return files.filter { !$0.hasPrefix(SystemSounds.prefix) }.sorted().map {
             AlarmSound(id: "custom:\($0)", name: ($0 as NSString).deletingPathExtension,
                        category: .custom, fileName: $0, isCustom: true)
         }
@@ -80,6 +101,9 @@ enum SoundLibrary {
     static func sound(_ id: String) -> AlarmSound {
         all.first { $0.id == id } ?? builtIn[0]
     }
+
+    /// Display name, including "Surprise me".
+    static func name(_ id: String) -> String { id == SoundChoice.random ? "Surprise me" : sound(id).name }
 
     static func url(for id: String) -> URL? {
         let snd = sound(id)
@@ -100,6 +124,7 @@ enum SoundLibrary {
     static func deleteCustom(_ id: String) {
         let snd = sound(id)
         guard snd.isCustom else { return }
+        SystemSounds.removePrepared(for: snd)
         try? FileManager.default.removeItem(at: customDirectory.appendingPathComponent(snd.fileName))
     }
 
@@ -126,17 +151,15 @@ final class AlarmAudio: ObservableObject {
     private var ducked = false
 
     private func activateSession() {
-        let s = AVAudioSession.sharedInstance()
-        // .playback ignores the ring/silent switch.
-        try? s.setCategory(.playback, mode: .default, options: [.duckOthers])
-        try? s.setActive(true)
+        // .playback ignores the ring/silent switch. While listening for snoring, the shared setup keeps the microphone on.
+        try? SleepAudioSession.activate(options: [.duckOthers])
     }
 
-    func start(soundID: String, volume: Double, gradualSeconds: Int?, vibrate: Bool) {
+    func start(soundID: String, volume: Double, gradualSeconds: Int?, vibrate: Bool, loud: Bool = false) {
         stop()
         activateSession()
         targetVolume = Float(max(0.05, min(1, volume)))
-        if let u = SoundLibrary.url(for: soundID), let p = try? AVAudioPlayer(contentsOf: u) {
+        if let u = SystemSounds.playbackURL(for: soundID, loud: loud), let p = try? AVAudioPlayer(contentsOf: u) {
             player = p
         } else if let u = SoundLibrary.url(for: "classic"), let p = try? AVAudioPlayer(contentsOf: u) {
             player = p
@@ -168,10 +191,10 @@ final class AlarmAudio: ObservableObject {
         }
     }
 
-    /// Lower the alarm while a mission is in progress.
+    /// Use the volume chosen in Settings while a mission is in progress.
     func duck(_ on: Bool) {
         ducked = on
-        player?.setVolume(on ? min(0.25, targetVolume) : targetVolume, fadeDuration: 0.4)
+        player?.setVolume(on ? targetVolume * Float(AppSettings.missionVolume) : targetVolume, fadeDuration: 0.4)
     }
 
     func stop() {

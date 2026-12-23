@@ -21,6 +21,9 @@ struct AlarmEditorView: View {
     @State private var missions: [MissionConfig]
     @State private var smartWake: Bool
     @State private var smartWindow: Int
+    @State private var wakeCheck: Int
+    @State private var autoStop: Int
+    @State private var extraLoud: Bool
     @State private var addingMission = false
     @State private var confirmDelete = false
 
@@ -44,6 +47,9 @@ struct AlarmEditorView: View {
         _missions = State(initialValue: a?.missions ?? [MissionConfig(type: .math)])
         _smartWake = State(initialValue: a?.smartWakeEnabled ?? false)
         _smartWindow = State(initialValue: a?.smartWindowMinutes ?? 20)
+        _wakeCheck = State(initialValue: a?.wakeCheckMinutes ?? 0)
+        _autoStop = State(initialValue: a?.autoStopMinutes ?? 0)
+        _extraLoud = State(initialValue: a?.extraLoud ?? false)
     }
 
     private var hour: Int { Calendar.current.component(.hour, from: time) }
@@ -81,11 +87,19 @@ struct AlarmEditorView: View {
 
                 missionSection
 
-                Section("Sound") {
+                Section {
+                    Picker("Wake-up check", selection: $wakeCheck) {
+                        ForEach(WakeCheck.delays, id: \.self) { Text($0 == 0 ? "Off" : "After \($0) min").tag($0) }
+                    }
+                } footer: {
+                    Text("Asks if you are up after you turn the alarm off. Without an answer in \(WakeCheck.answerSeconds) seconds it rings again. If a Focus hides the question, open Wake to answer.")
+                }
+
+                Section {
                     NavigationLink {
                         SoundPickerView(selection: $soundID)
                     } label: {
-                        LabeledContent("Alarm sound", value: SoundLibrary.sound(soundID).name)
+                        LabeledContent("Alarm sound", value: SoundLibrary.name(soundID))
                     }
                     VStack(alignment: .leading) {
                         Text("In-app volume")
@@ -103,7 +117,10 @@ struct AlarmEditorView: View {
                             }
                         }
                     }
+                    Toggle("Extra loud", isOn: $extraLoud)
                     Toggle("Vibrate", isOn: $vibrate)
+                } header: { Text("Sound") } footer: {
+                    Text("Extra loud makes the sound itself fuller. Turn it down first if you use headphones. Your iPhone's ringer volume still applies to the Lock Screen alarm.")
                 }
 
                 Section {
@@ -117,8 +134,14 @@ struct AlarmEditorView: View {
                             ForEach([1, 2, 3, 5, 10], id: \.self) { Text("\($0) time\($0 == 1 ? "" : "s")").tag($0) }
                         }
                     }
+                    Picker("Stop ringing after", selection: $autoStop) {
+                        Text("Never").tag(0)
+                        ForEach([5, 10, 30, 60, 180], id: \.self) { Text($0 < 60 ? "\($0) min" : "\($0 / 60) hr").tag($0) }
+                    }
                 } header: {
                     Text("Snooze")
+                } footer: {
+                    Text("Stopping by itself counts as missed. It works while Wake is open and ringing.")
                 }
 
                 Section {
@@ -167,7 +190,7 @@ struct AlarmEditorView: View {
             }
             .confirmationDialog("Delete this alarm?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let a = alarm { context.delete(a); try? context.save(); refreshSchedule() }
+                    if let a = alarm { AlarmEngine.shared.forget(a.id); context.delete(a); try? context.save(); refreshSchedule() }
                     dismiss()
                 }
             }
@@ -188,10 +211,10 @@ struct AlarmEditorView: View {
                         Image(systemName: m.type.icon)
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
-                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .background(AccentTheme.current.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         VStack(alignment: .leading) {
                             Text(m.type.title).font(.body.weight(.medium))
-                            Text(m.summary).font(.caption).foregroundStyle(m.isReady ? Color.secondary : Color.orange)
+                            Text(m.summary).font(.caption).foregroundStyle(m.isReady ? Color.secondary : Color.warningText)
                         }
                     }
                 }
@@ -212,7 +235,7 @@ struct AlarmEditorView: View {
         AlarmSnapshot(label: label.isEmpty ? "Alarm" : label, hour: hour, minute: minute, soundID: soundID,
                       volume: volume, gradualSeconds: gradual ? min(gradualSeconds, 10) : nil, vibrate: vibrate,
                       snoozeEnabled: snoozeEnabled, snoozeMinutes: snoozeMinutes, snoozeLimit: snoozeLimit,
-                      missions: missions)
+                      missions: missions, extraLoud: extraLoud, autoStopMinutes: 0, wakeCheckMinutes: wakeCheck)
     }
 
     private func save() {
@@ -232,6 +255,10 @@ struct AlarmEditorView: View {
         a.missions = missions
         a.smartWakeEnabled = smartWake
         a.smartWindowMinutes = smartWindow
+        a.wakeCheckMinutes = wakeCheck
+        a.autoStopMinutes = autoStop
+        a.extraLoud = extraLoud
+        if alarm == nil { a.sortIndex = Int(Date().timeIntervalSince1970) }
         a.isEnabled = true
         a.skipUntil = nil
         if alarm == nil { context.insert(a) }
@@ -372,6 +399,7 @@ struct MissionConfigView: View {
         case .memory: return "Sequence starts at \(3 + config.difficulty.rawValue) tiles and grows each round."
         case .squats: return "Higher difficulty needs deeper, firmer squats."
         case .puzzle: return "Higher difficulty shuffles the tiles further."
+        case .oddTile: return "Higher difficulty adds tiles and makes the difference smaller."
         case .photo: return "Higher difficulty needs a closer match."
         default: return ""
         }

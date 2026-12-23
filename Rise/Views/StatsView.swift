@@ -105,6 +105,7 @@ struct StatsView: View {
                     }
 
                     wakeChart
+                    moodChart
                     missionChart
                     achievements(snapshot.badges)
 
@@ -175,6 +176,30 @@ struct StatsView: View {
                         Label("Missed", systemImage: "circle.fill").foregroundStyle(.gray)
                     }
                     .font(.caption)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var moodChart: some View {
+        let moods = records.filter { $0.mood > 0 }
+        if !moods.isEmpty {
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Morning mood").font(.headline)
+                    Chart(moods) { r in
+                        PointMark(x: .value("Day", r.scheduledAt, unit: .day), y: .value("Mood", r.mood))
+                            .symbolSize(80)
+                    }
+                    .chartYScale(domain: 0.5...5.5)
+                    .chartYAxis {
+                        AxisMarks(values: [1, 2, 3, 4, 5]) { v in
+                            AxisGridLine()
+                            AxisValueLabel { if let m = v.as(Int.self), let mood = Mood(rawValue: m) { Text(mood.title).font(.caption2) } }
+                        }
+                    }
+                    .frame(height: 170)
                 }
             }
         }
@@ -266,7 +291,7 @@ struct AlarmHistoryView: View {
             ForEach(records) { r in
                 HStack(spacing: 12) {
                     Image(systemName: r.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(r.succeeded ? .green : .red)
+                        .foregroundStyle(r.succeeded ? Color.successText : Color.dangerText)
                         .font(.title3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.label).font(.headline)
@@ -278,10 +303,13 @@ struct AlarmHistoryView: View {
                         if let d = r.dismissedAt {
                             Text("Off at \(d.formatted(date: .omitted, time: .shortened))").font(.caption)
                         } else {
-                            Text("Missed").font(.caption).foregroundStyle(.red)
+                            Text("Missed").font(.caption).foregroundStyle(Color.dangerText)
                         }
                         if r.snoozeCount > 0 {
                             Text("\(r.snoozeCount) snooze\(r.snoozeCount == 1 ? "" : "s")").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if !r.wakeCheck.isEmpty {
+                            Text(r.wakeCheck == "passed" ? "Wake-up check passed" : "Rang again after the check").font(.caption2).foregroundStyle(.secondary)
                         }
                         if r.missionSeconds > 0 {
                             Text("Mission \(Int(r.missionSeconds))s").font(.caption2).foregroundStyle(.secondary)

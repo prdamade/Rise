@@ -108,7 +108,7 @@ struct NumberPad: View {
                     .font(.system(size: 28, weight: .semibold, design: .rounded))
                     .frame(maxWidth: .infinity, minHeight: 64)
                     .background(RoundedRectangle(cornerRadius: 18)
-                        .fill(k == "✓" ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.regularMaterial)))
+                        .fill(k == "✓" ? AnyShapeStyle(AccentTheme.current.fill) : AnyShapeStyle(.regularMaterial)))
                     .foregroundStyle(k == "✓" ? Color.white : Color.primary)
                 }
                 .buttonStyle(PressableStyle())

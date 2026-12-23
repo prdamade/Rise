@@ -2,7 +2,7 @@ name: Build unsigned IPA
 
 on:
   push:
-    branches: [main]
+    branches: [main, alarm-upgrade]
   workflow_dispatch:
 
 jobs:
@@ -24,6 +24,11 @@ jobs:
           swiftc Rise/Services/YearInReview.swift Tests/main.swift -o "$RUNNER_TEMP/recap"
           "$RUNNER_TEMP/recap"
 
+      - name: Test alarm scheduling, wake-up checks and sleep logic
+        run: |
+          swiftc -O Rise/Logic/*.swift Tests/Logic/main.swift -o "$RUNNER_TEMP/logic"
+          "$RUNNER_TEMP/logic"
+
       - name: Test sleep sounds and render preview
         run: |
           swiftc -O -target "$(uname -m)-apple-macosx14.0" Rise/Services/NoiseGenerator.swift Rise/Services/YearInReview.swift Tests/SleepSounds/main.swift -o "$RUNNER_TEMP/sounds"
@@ -40,7 +45,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/visuals"
           swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" \
             Rise/Views/DaylightArt.swift Rise/Views/PhotoFraming.swift \
-            Rise/Views/WrappedMotion.swift Tests/Art/Render.swift -o "$RUNNER_TEMP/render"
+            Rise/Views/WrappedMotion.swift Rise/Views/Theme.swift Tests/Art/Render.swift -o "$RUNNER_TEMP/render"
           "$RUNNER_TEMP/render" "$RUNNER_TEMP/visuals"
 
       - uses: actions/upload-artifact@v4
@@ -73,6 +78,8 @@ jobs:
           app=build/Build/Products/Release-iphoneos/Rise.app
           cmp "$app/airraid.wav" Rise/Resources/Sounds/airraid.wav
           test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = Wake
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist"
+          test -d "$app/PlugIns/RiseWidget.appex"
           plutil -lint "$app/PrivacyInfo.xcprivacy"
           test "$(plutil -extract NSPrivacyTracking raw "$app/PrivacyInfo.xcprivacy")" = false
           test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' Rise/Wake.entitlements)" = true

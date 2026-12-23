@@ -4,7 +4,7 @@ import SwiftData
 // MARK: - Missions
 
 enum MissionType: String, Codable, CaseIterable, Identifiable {
-    case math, shake, typing, memory, steps, squats, puzzle, barcode, photo
+    case math, shake, typing, memory, steps, squats, puzzle, oddTile, barcode, photo
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum MissionType: String, Codable, CaseIterable, Identifiable {
         case .steps: return "Steps"
         case .squats: return "Squats"
         case .puzzle: return "Puzzle"
+        case .oddTile: return "Odd Tile"
         case .barcode: return "Barcode / QR"
         case .photo: return "Photo"
         }
@@ -31,6 +32,7 @@ enum MissionType: String, Codable, CaseIterable, Identifiable {
         case .steps: return "figure.walk"
         case .squats: return "figure.strengthtraining.functional"
         case .puzzle: return "puzzlepiece.extension.fill"
+        case .oddTile: return "square.grid.3x3.middle.filled"
         case .barcode: return "barcode.viewfinder"
         case .photo: return "camera.fill"
         }
@@ -45,6 +47,7 @@ enum MissionType: String, Codable, CaseIterable, Identifiable {
         case .steps: return "Get out of bed and walk."
         case .squats: return "Hold your phone at your chest and squat."
         case .puzzle: return "Slide the tiles back into order."
+        case .oddTile: return "Spot the one tile that is a little brighter."
         case .barcode: return "Scan a code you registered somewhere in your home."
         case .photo: return "Photograph a spot you registered, like your sink."
         }
@@ -60,6 +63,7 @@ enum MissionType: String, Codable, CaseIterable, Identifiable {
         case .steps: return "Steps"
         case .squats: return "Squats"
         case .puzzle: return "Puzzles"
+        case .oddTile: return "Boards"
         case .barcode, .photo: return ""
         }
     }
@@ -67,12 +71,13 @@ enum MissionType: String, Codable, CaseIterable, Identifiable {
     var countRange: ClosedRange<Int> {
         switch self {
         case .math: return 1...10
-        case .shake: return 10...200
+        case .shake: return 10...990
         case .typing: return 1...5
         case .memory: return 1...6
-        case .steps: return 10...300
+        case .steps: return 10...990
         case .squats: return 5...50
         case .puzzle: return 1...3
+        case .oddTile: return 1...15
         case .barcode, .photo: return 1...1
         }
     }
@@ -93,6 +98,7 @@ enum MissionType: String, Codable, CaseIterable, Identifiable {
         case .memory: return 3
         case .steps: return 30
         case .squats: return 10
+        case .oddTile: return 5
         case .puzzle, .barcode, .photo: return 1
         }
     }
@@ -178,6 +184,17 @@ final class Alarm {
     /// Occurrences at or before this date are skipped ("Skip next").
     var skipUntil: Date? = nil
     var createdAt: Date = Date()
+    /// Exact time of a quick alarm. Clock alarms leave this empty.
+    var fireDate: Date? = nil
+    /// Quick alarms are removed once they are turned off.
+    var isQuick: Bool = false
+    /// Ask "are you up?" this long after the alarm. 0 = off.
+    var wakeCheckMinutes: Int = 0
+    /// Give up after ringing this long. 0 = never.
+    var autoStopMinutes: Int = 0
+    var extraLoud: Bool = false
+    /// Position when the list is in custom order.
+    var sortIndex: Int = 0
 
     init() {}
 
@@ -189,6 +206,11 @@ final class Alarm {
     var displayLabel: String { label.isEmpty ? "Alarm" : label }
     var isOneTime: Bool { repeatDays.isEmpty }
 
+    var plan: RingPlanner.Item {
+        RingPlanner.Item(id: id, isEnabled: isEnabled, hour: hour, minute: minute, repeatDays: repeatDays, fireDate: fireDate,
+                         skipUntil: skipUntil, hasMissions: !missions.isEmpty, smartWindow: smartWakeEnabled ? smartWindowMinutes : nil)
+    }
+
     /// Next fire dates, honoring repeat days. Calendar.nextDate handles DST and time zone changes.
     func nextOccurrences(after start: Date, count: Int, calendar: Calendar = .current) -> [Date] {
         Alarm.occurrences(hour: hour, minute: minute, repeatDays: repeatDays, after: start, count: count, calendar: calendar)
@@ -196,28 +218,7 @@ final class Alarm {
 
     static func occurrences(hour: Int, minute: Int, repeatDays: [Int], after start: Date, count: Int,
                             calendar: Calendar = .current) -> [Date] {
-        var results: [Date] = []
-        var cursor = start
-        var guardCounter = 0
-        var comps = DateComponents()
-        comps.hour = hour
-        comps.minute = minute
-        comps.second = 0
-        while results.count < count && guardCounter < 60 {
-            guardCounter += 1
-            guard let d = calendar.nextDate(after: cursor, matching: comps,
-                                            matchingPolicy: .nextTime,
-                                            repeatedTimePolicy: .first,
-                                            direction: .forward) else { break }
-            let weekday = calendar.component(.weekday, from: d)
-            if repeatDays.isEmpty {
-                results.append(d)
-                break
-            }
-            if repeatDays.contains(weekday) { results.append(d) }
-            cursor = d
-        }
-        return results
+        Occurrences.next(hour: hour, minute: minute, repeatDays: repeatDays, after: start, count: count, calendar: calendar)
     }
 }
 
@@ -234,6 +235,10 @@ final class WakeRecord {
     var snoozeCount: Int = 0
     var missionSeconds: Double = 0
     var missionTypes: [String] = []
+    /// "passed" or "missed" when a wake-up check followed.
+    var wakeCheck: String = ""
+    /// 1 to 5, or 0 when not answered.
+    var mood: Int = 0
 
     init(alarmID: UUID?, label: String, scheduledAt: Date, dismissedAt: Date?, succeeded: Bool,
          snoozeCount: Int = 0, missionSeconds: Double = 0, missionTypes: [String] = []) {
@@ -280,12 +285,58 @@ final class ListeningSession {
     }
 }
 
+/// What the microphone found during one night. Belongs to a SleepSession.
+@Model
+final class NightReport {
+    var id: UUID = UUID()
+    var sessionID: UUID = UUID()
+    var start: Date = Date()
+    var end: Date = Date()
+    var snoreSeconds: Double = 0
+    var loudSeconds: Double = 0
+    /// Why listening ended early, or empty.
+    var stopReason: String = ""
+    /// False until the clips have been sorted in the morning.
+    var analyzed: Bool = false
+
+    init(sessionID: UUID, start: Date) {
+        self.sessionID = sessionID
+        self.start = start
+        self.end = start
+    }
+
+    var recorded: TimeInterval { max(0, end.timeIntervalSince(start)) }
+    var snoreShare: Double? { recorded > 1800 && analyzed ? min(1, snoreSeconds / recorded) : nil }
+}
+
+/// A short recording of snoring, kept on this iPhone.
+@Model
+final class SnoreClip {
+    var id: UUID = UUID()
+    var reportID: UUID = UUID()
+    var start: Date = Date()
+    var seconds: Double = 0
+    var peak: Double = -60
+    var confidence: Double = 0
+    var fileName: String = ""
+    var kept: Bool = false
+
+    init(reportID: UUID, start: Date, seconds: Double, peak: Double, fileName: String) {
+        self.reportID = reportID
+        self.start = start
+        self.seconds = seconds
+        self.peak = peak
+        self.fileName = fileName
+    }
+}
+
 // MARK: - Container
 
 enum Persistence {
     @MainActor private(set) static var temporary = false
     @MainActor static let container: ModelContainer = {
-        let schema = Schema([Alarm.self, WakeRecord.self, SleepSession.self, ListeningSession.self])
+        let schema = Schema([Alarm.self, WakeRecord.self, SleepSession.self, ListeningSession.self,
+                             NightReport.self, SnoreClip.self])
         do {
             let config = ModelConfiguration(schema: schema, cloudKitDatabase: .none)
             // Keep the existing database URL, including its SQLite journal and sidecar files.

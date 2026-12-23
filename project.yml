@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -27,6 +27,9 @@ targets:
       path: Rise/Wake.entitlements
       properties:
         com.apple.developer.healthkit: true
+        com.apple.security.application-groups: [group.com.rise.alarm]
+    dependencies:
+      - target: RiseWidget
     info:
       path: Rise/Info.plist
       properties:
@@ -41,7 +44,33 @@ targets:
         UIBackgroundModes: [audio]
         NSAlarmKitUsageDescription: "Wake schedules the alarms you set, including alerts during Silent mode and Focus."
         NSCameraUsageDescription: "Use the camera for optional photo or barcode missions. Wake compares images and codes on this iPhone."
+        NSMicrophoneUsageDescription: "If you turn on snore listening, Wake records short clips at night, keeps only snoring, and stores it on this iPhone."
         NSMotionUsageDescription: "Motion data counts shakes, steps and squats for optional wake-up missions."
         NSHealthShareUsageDescription: "Import sleep intervals into your sleep history, statistics and Year in Review."
         NSHealthUpdateUsageDescription: "If enabled, Wake saves sleep intervals you manually finish to Apple Health."
         NSLocationWhenInUseUsageDescription: "For optional weather, Wake sends your rounded location to Open-Meteo for a local forecast."
+  RiseWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: RiseWidget
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: Rise/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rise.alarm.widget
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+    entitlements:
+      path: RiseWidget/RiseWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.rise.alarm]
+    info:
+      path: RiseWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Wake
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

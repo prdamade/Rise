@@ -4,19 +4,8 @@ import SwiftData
 import UIKit
 import UserNotifications
 
-/// One concrete ring scheduled with the system.
-struct FireEvent: Codable, Hashable, Identifiable {
-    enum Kind: String, Codable { case main, smart, snooze, backup }
-    var id: UUID = UUID()          // ID used with AlarmKit / notifications
-    var alarmID: UUID
-    var date: Date
-    var kind: Kind
-    /// The regular occurrence this ring belongs to (snoozes and backups point back to it).
-    var occurrence: Date
-    var snoozes: Int = 0
-}
-
-/// Owns every scheduled ring. Uses AlarmKit (iOS 26+) when allowed, otherwise local notifications.
+/// Books every ring with iOS. RingPlanner decides which ones. Uses AlarmKit (iOS 26+) when allowed,
+/// otherwise local notifications.
 @MainActor
 final class AlarmEngine: ObservableObject {
     static let shared = AlarmEngine()
@@ -34,8 +23,14 @@ final class AlarmEngine: ObservableObject {
     private let scheduledKey = "engine.scheduled"
     private let extrasKey = "engine.extras"
     private let doneKey = "engine.done"
+    private let bookedKey = "engine.booked"
     private var started = false
     private var deletionGeneration = 0
+    private var syncing = false
+    private var syncAgain = false
+
+    /// How soon an unfinished mission rings again if the app is closed.
+    static let backupDelay: TimeInterval = 240
 
     func clearForDeletion() {
         deletionGeneration += 1
@@ -51,7 +46,11 @@ final class AlarmEngine: ObservableObject {
     private init() {
         scheduled = load(scheduledKey)
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) { alarmKitSupported = true }
+        if #available(iOS 26.0, *) {
+            alarmKitSupported = true
+            // Known from the start, so an early sync never mistakes system alarms for unwanted ones.
+            alarmKitAuthorized = AlarmKitBridge.isAuthorized
+        }
         #endif
     }
 
@@ -71,14 +70,10 @@ final class AlarmEngine: ObservableObject {
             await refreshPermissions()
             await reschedule()
         }
-        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { _ in
-            Task { @MainActor in await AlarmEngine.shared.reschedule() }
-        }
-        NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { _ in
-            Task { @MainActor in await AlarmEngine.shared.reschedule() }
-        }
-        NotificationCenter.default.addObserver(forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in await AlarmEngine.shared.reschedule() }
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, UIApplication.significantTimeChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in await AlarmEngine.shared.reschedule() }
+            }
         }
     }
 
@@ -125,27 +120,41 @@ final class AlarmEngine: ObservableObject {
         done = m
     }
 
-    // MARK: Extras (snooze / backup)
+    // MARK: Extra rings (snooze, unfinished mission, wake-up check)
 
     private var extras: [FireEvent] {
         get { load(extrasKey) }
         set { save(newValue, extrasKey) }
     }
 
+    private func replaceExtra(_ event: FireEvent) {
+        extras = extras.filter { !($0.alarmID == event.alarmID && $0.occurrence == event.occurrence) } + [event]
+    }
+
     func addSnooze(for event: FireEvent, minutes: Int) async {
-        var x = extras.filter { !($0.alarmID == event.alarmID && $0.occurrence == event.occurrence) }
-        x.append(FireEvent(alarmID: event.alarmID, date: Date().addingTimeInterval(Double(minutes) * 60),
-                           kind: .snooze, occurrence: event.occurrence, snoozes: event.snoozes + 1))
-        extras = x
+        replaceExtra(FireEvent(stable: .snooze, alarmID: event.alarmID, date: Date().addingTimeInterval(Double(minutes) * 60),
+                               occurrence: event.occurrence, snoozes: event.snoozes + 1))
         await reschedule()
     }
 
-    /// A safety ring a few minutes out. If the app is closed mid-mission, the alarm comes back.
-    func armBackup(for event: FireEvent, after seconds: TimeInterval = 150) async {
-        var x = extras.filter { !($0.alarmID == event.alarmID && $0.occurrence == event.occurrence && $0.kind == .backup) }
-        x.append(FireEvent(alarmID: event.alarmID, date: Date().addingTimeInterval(seconds),
-                           kind: .backup, occurrence: event.occurrence, snoozes: event.snoozes))
-        extras = x
+    /// Call often during a mission. Keeps a ring booked a few minutes ahead, so closing the app does not end the alarm.
+    func keepBackup(for event: FireEvent) async {
+        let current = extras.first { $0.alarmID == event.alarmID && $0.occurrence == event.occurrence && $0.kind == .backup }
+        if let current, current.date.timeIntervalSinceNow > 90 { return }
+        replaceExtra(FireEvent(stable: .backup, alarmID: event.alarmID, date: Date().addingTimeInterval(Self.backupDelay),
+                               occurrence: event.occurrence, snoozes: event.snoozes))
+        await reschedule()
+    }
+
+    /// Rings again if nobody answers a wake-up check. It works even when a one-time alarm is already off.
+    func addRecheck(_ check: WakeCheck) async {
+        replaceExtra(FireEvent(stable: .recheck, alarmID: check.alarmID, date: check.deadline, occurrence: check.deadline))
+        await reschedule()
+    }
+
+    func removeRecheck(_ check: WakeCheck) async {
+        markDone(check.alarmID, check.deadline)
+        extras = extras.filter { !($0.alarmID == check.alarmID && $0.occurrence == check.deadline) }
         await reschedule()
     }
 
@@ -153,12 +162,21 @@ final class AlarmEngine: ObservableObject {
         markDone(event.alarmID, event.occurrence)
         extras = extras.filter { !($0.alarmID == event.alarmID && $0.occurrence == event.occurrence) }
         consume(event)
-        // One-time alarms turn off after they're dismissed.
-        if let a = alarm(event.alarmID), a.isOneTime {
-            a.isEnabled = false
+        if event.kind != .recheck, let a = alarm(event.alarmID), a.isOneTime {
+            // One-time alarms turn off after they're dismissed. Quick ones disappear.
+            if a.isQuick { Persistence.context.delete(a) } else { a.isEnabled = false }
             try? Persistence.context.save()
         }
         await reschedule()
+    }
+
+    /// Drops everything that belongs to an alarm the user switched off or deleted.
+    func forget(_ alarmID: UUID) {
+        extras = extras.filter { $0.alarmID != alarmID }
+        for e in scheduled where e.alarmID == alarmID && e.occurrence <= Date() { markDone(alarmID, e.occurrence) }
+        scheduled.removeAll { $0.alarmID == alarmID }
+        save(scheduled, scheduledKey)
+        WakeCheckCenter.shared.cancel(alarmID: alarmID)
     }
 
     /// Removes a ring that has gone off from the pending list.
@@ -169,7 +187,7 @@ final class AlarmEngine: ObservableObject {
         removeNotifications(for: event.id)
     }
 
-    // MARK: Scheduling
+    // MARK: Booking
 
     func alarm(_ id: UUID) -> Alarm? {
         let all = (try? Persistence.context.fetch(FetchDescriptor<Alarm>())) ?? []
@@ -178,105 +196,139 @@ final class AlarmEngine: ObservableObject {
 
     func event(withID id: UUID) -> FireEvent? { scheduled.first { $0.id == id } }
 
-    /// Rebuilds every pending ring from the alarms. Safe to call often.
+    /// The unanswered ring this alarm is on right now. Repeating system alarms share one ID, so the date decides.
+    func currentRing(for alarmID: UUID) -> FireEvent? {
+        let now = Date().addingTimeInterval(5)
+        if let known = scheduled.filter({ $0.alarmID == alarmID && $0.date <= now && !isDone(alarmID, $0.occurrence) })
+            .max(by: { $0.date < $1.date }), now.timeIntervalSince(known.date) < 3600 { return known }
+        // The app may have been closed for longer than the tracked dates.
+        guard let a = alarm(alarmID), a.isEnabled, !a.isOneTime,
+              let last = a.nextOccurrences(after: now.addingTimeInterval(-3600), count: 1).first,
+              last <= now, !isDone(alarmID, last) else { return nil }
+        return FireEvent(stable: .main, alarmID: alarmID, date: last, occurrence: last, weekly: true)
+    }
+
+    /// Brings iOS in line with the alarms. Safe to call often: only differences are changed, and one pass runs at a time.
     func reschedule() async {
+        if syncing { syncAgain = true; return }
+        syncing = true
+        repeat {
+            syncAgain = false
+            await sync()
+        } while syncAgain
+        syncing = false
+    }
+
+    private func sync() async {
         guard !Persistence.temporary else { return }
         let generation = deletionGeneration
         let ctx = Persistence.context
         let alarms = (try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []
         let now = Date()
-        let start = max(now, AppSettings.vacationUntil ?? now)
-        var events: [FireEvent] = []
-
         let openSleep = ((try? ctx.fetch(FetchDescriptor<SleepSession>())) ?? []).first { $0.end == nil }
-
-        for a in alarms where a.isEnabled {
-            let occs = a.nextOccurrences(after: start, count: a.isOneTime ? 1 : 3)
-            for (i, occ) in occs.enumerated() {
-                if let skip = a.skipUntil, occ <= skip { continue }
-                if isDone(a.id, occ) { continue }
-                events.append(FireEvent(alarmID: a.id, date: occ, kind: .main, occurrence: occ))
-                // Smart wake: an earlier, gentler ring inside the window, estimated from sleep cycles.
-                if i == 0, a.smartWakeEnabled, let sleep = openSleep,
-                   let smart = SmartWake.suggestedTime(sleepStart: sleep.start, alarm: occ, windowMinutes: a.smartWindowMinutes),
-                   smart > now {
-                    events.append(FireEvent(alarmID: a.id, date: smart, kind: .smart, occurrence: occ))
-                }
-            }
-        }
-        let validIDs = Set(alarms.filter(\.isEnabled).map(\.id))
-        let livingExtras = extras.filter { $0.date > now.addingTimeInterval(-60) && validIDs.contains($0.alarmID) }
-        extras = livingExtras
-        events += livingExtras
-        events.sort { $0.date < $1.date }
-
         let useKit = alarmKitAuthorized
         backend = useKit ? .alarmKit : .notifications
-        // Notifications are capped at 64 pending per app; each ring uses 7 (1 + 6 follow-ups).
-        events = Array(events.prefix(useKit ? 40 : 8))
 
-        await cancelAllSystem()
-        guard generation == deletionGeneration else { return }
+        let finished = done
+        let isDone: (UUID, Date) -> Bool = { id, occ in finished["\(id.uuidString)|\(Int(occ.timeIntervalSince1970))"] != nil }
+        let plan = RingPlanner.plan(alarms.map(\.plan), now: now, vacationUntil: AppSettings.vacationUntil,
+                                    sleepStart: openSleep?.start, extras: extras, previous: scheduled,
+                                    limits: useKit ? .system : .notifications, isDone: isDone)
+        extras = extras.filter { $0.date > now.addingTimeInterval(-60) }
+        // Keep rings that already went off but haven't been handled yet, so the app can
+        // reopen the mission or log them as missed.
+        scheduled = RingPlanner.unanswered(scheduled, now: now, planned: plan, isDone: isDone) + plan
+        save(scheduled, scheduledKey)
+        NextRingShare.update(nextEvent, label: nextEvent.flatMap { e in alarms.first { $0.id == e.alarmID }?.displayLabel })
+
+        let byID = Dictionary(alarms.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let upcoming = plan.filter { $0.date > now }
         lastError = nil
-        for e in events {
-            guard let a = alarms.first(where: { $0.id == e.alarmID }) else { continue }
+        await cancelNotifications()
+        guard generation == deletionGeneration else { return }
+        #if canImport(AlarmKit)
+        if useKit, #available(iOS 26.0, *) {
+            await syncSystem(upcoming, alarms: byID, generation: generation)
+            return
+        }
+        if #available(iOS 26.0, *) { AlarmKitBridge.cancelAll() }
+        #endif
+        for e in upcoming {
+            guard let a = byID[e.alarmID] else { continue }
+            do { try await scheduleNotification(e, alarm: a) } catch { lastError = error.localizedDescription }
+            guard generation == deletionGeneration else { removeNotifications(for: e.id); return }
+        }
+    }
+
+    #if canImport(AlarmKit)
+    @available(iOS 26.0, *)
+    private func syncSystem(_ events: [FireEvent], alarms: [UUID: Alarm], generation: Int) async {
+        var booked = d.dictionary(forKey: bookedKey) as? [String: String] ?? [:]
+        let known = AlarmKitBridge.known()
+        var wanted: [(event: FireEvent, alarm: Alarm, sound: String, signature: String)] = []
+        var seen = Set<UUID>()
+        for e in events where seen.insert(e.systemID).inserted {
+            guard let a = alarms[e.alarmID] else { continue }
+            let sound = await SystemSounds.fileName(for: a, event: e)
+            let when = e.weekly == true ? "\(a.hour):\(a.minute) \(a.repeatDays)" : "\(Int(e.date.timeIntervalSince1970))"
+            wanted.append((e, a, sound, "\(when)|\(title(e, a))|\(sound)|\(AccentTheme.current.rawValue)"))
+        }
+        guard generation == deletionGeneration else { return }
+        let keep = Set(wanted.map { $0.event.systemID })
+        // A ring that is sounding right now is never cancelled here. The ringing screen takes it over.
+        for (id, alerting) in known where !alerting && !keep.contains(id) {
+            AlarmKitBridge.cancel(id)
+            booked[id.uuidString] = nil
+        }
+        for item in wanted {
+            let id = item.event.systemID, key = id.uuidString
+            if known[id] == true { continue }
+            if known[id] != nil {
+                if booked[key] == item.signature { continue }
+                AlarmKitBridge.cancel(id)
+            }
             do {
-                try await scheduleSystem(e, alarm: a, useKit: useKit)
+                try await AlarmKitBridge.schedule(item.event, alarm: item.alarm, title: title(item.event, item.alarm),
+                                                  soundFile: item.sound, tint: AccentTheme.current.fill)
+                booked[key] = item.signature
             } catch {
                 guard generation == deletionGeneration else { return }
                 lastError = error.localizedDescription
+                booked[key] = nil
                 // Fall back to a notification for this ring so it still goes off.
-                try? await scheduleNotification(e, alarm: a)
+                try? await scheduleNotification(item.event, alarm: item.alarm)
             }
             guard generation == deletionGeneration else {
-                removeNotifications(for: e.id)
-                #if canImport(AlarmKit)
-                if #available(iOS 26.0, *) { AlarmKitBridge.cancel(e.id) }
-                #endif
+                removeNotifications(for: item.event.id)
+                AlarmKitBridge.cancel(id)
                 return
             }
         }
-        // Keep rings that already went off but haven't been handled yet, so the app can
-        // reopen the mission or log them as missed.
-        let futureIDs = Set(events.map(\.id))
-        let unhandled = scheduled.filter {
-            $0.date <= now && now.timeIntervalSince($0.date) < 86_400 && !futureIDs.contains($0.id)
-        }
-        scheduled = unhandled + events
-        save(scheduled, scheduledKey)
+        let live = Set(keep.map(\.uuidString))
+        d.set(booked.filter { live.contains($0.key) }, forKey: bookedKey)
     }
+    #endif
 
-    private func scheduleSystem(_ e: FireEvent, alarm a: Alarm, useKit: Bool) async throws {
-        #if canImport(AlarmKit)
-        if useKit, #available(iOS 26.0, *) {
-            let title: String
-            switch e.kind {
-            case .smart: title = "\(a.displayLabel) · Smart wake"
-            case .snooze: title = "\(a.displayLabel) · Snoozed"
-            case .backup: title = "\(a.displayLabel) · Finish your mission"
-            case .main: title = a.displayLabel
-            }
-            // Smart wake uses a gentle sound.
-            let soundID = e.kind == .smart ? "sunrise" : a.soundID
-            try await AlarmKitBridge.schedule(e, title: title,
-                                              soundFile: SoundLibrary.sound(soundID).fileName,
-                                              tint: AccentTheme.current.color)
-            return
+    private func title(_ e: FireEvent, _ a: Alarm) -> String {
+        switch e.kind {
+        case .smart: return "\(a.displayLabel) · Smart wake"
+        case .snooze: return "\(a.displayLabel) · Snoozed"
+        case .backup, .followUp: return "\(a.displayLabel) · Finish your mission"
+        case .recheck: return "\(a.displayLabel) · Still in bed?"
+        case .main: return a.displayLabel
         }
-        #endif
-        try await scheduleNotification(e, alarm: a)
     }
 
     private func scheduleNotification(_ e: FireEvent, alarm a: Alarm) async throws {
         let center = UNUserNotificationCenter.current()
-        let snd = SoundLibrary.sound(e.kind == .smart ? "sunrise" : a.soundID)
+        let sound = await SystemSounds.fileName(for: a, event: e)
         for k in 0..<7 {
             let fire = e.date.addingTimeInterval(Double(k) * 30)
             guard fire > Date() else { continue }
             let c = UNMutableNotificationContent()
-            c.title = e.kind == .smart ? "\(a.displayLabel) · Smart wake" : a.displayLabel
+            c.title = title(e, a)
             c.body = a.missions.isEmpty ? "Tap to turn off your alarm." : "Tap to start your wake-up mission."
-            c.sound = UNNotificationSound(named: UNNotificationSoundName(snd.fileName))
+            c.sound = UNNotificationSound(named: UNNotificationSoundName(sound))
             c.interruptionLevel = .timeSensitive
             c.categoryIdentifier = "ALARM"
             c.userInfo = ["eventID": e.id.uuidString, "alarmID": e.alarmID.uuidString]
@@ -286,10 +338,7 @@ final class AlarmEngine: ObservableObject {
         }
     }
 
-    private func cancelAllSystem() async {
-        #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) { AlarmKitBridge.cancelAll() }
-        #endif
+    private func cancelNotifications() async {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
         center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix("alarm-") })
@@ -301,22 +350,39 @@ final class AlarmEngine: ObservableObject {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
     }
 
-    /// Stops a ringing system alarm (e.g. when the mission finishes in-app).
-    func stopSystemAlert(_ id: UUID) {
+    /// Stops the system sound once the in-app alarm has taken over or the mission is done.
+    func silenceSystem(for event: FireEvent) {
         #if canImport(AlarmKit)
-        if #available(iOS 26.0, *) { AlarmKitBridge.stop(id) }
+        if #available(iOS 26.0, *) {
+            let mine = Set(scheduled.filter { $0.alarmID == event.alarmID }.map(\.systemID)).union([event.systemID, event.alarmID])
+            for (id, alerting) in AlarmKitBridge.known() where alerting && mine.contains(id) { AlarmKitBridge.stop(id) }
+        }
         #endif
-        removeNotifications(for: id)
+        removeNotifications(for: event.id)
     }
 
     // MARK: Queries
 
+    private func isUpcoming(_ e: FireEvent) -> Bool { e.date > Date() && e.kind != .backup && e.kind != .followUp }
+
     func nextRing(for alarmID: UUID) -> FireEvent? {
-        scheduled.filter { $0.alarmID == alarmID && $0.date > Date() && $0.kind != .backup }.min { $0.date < $1.date }
+        scheduled.filter { $0.alarmID == alarmID && isUpcoming($0) }.min { $0.date < $1.date }
     }
 
     var nextEvent: FireEvent? {
-        scheduled.filter { $0.date > Date() && $0.kind != .backup }.min { $0.date < $1.date }
+        scheduled.filter(isUpcoming).min { $0.date < $1.date }
+    }
+
+    /// True when the edit lock protects this alarm right now, including while a mission or wake-up check is open.
+    func isLocked(_ alarm: Alarm) -> Bool {
+        let minutes = AppSettings.editLock
+        guard minutes > 0, alarm.isEnabled || WakeCheckCenter.shared.pending?.alarmID == alarm.id else { return false }
+        if !alarm.missions.isEmpty, scheduled.contains(where: { $0.alarmID == alarm.id && $0.occurrence <= Date() }) { return true }
+        return EditLock.isLocked(minutes: minutes, nextRing: nextRing(for: alarm.id)?.date, hasMissions: !alarm.missions.isEmpty, now: Date())
+    }
+
+    var anyLocked: Bool {
+        ((try? Persistence.context.fetch(FetchDescriptor<Alarm>())) ?? []).contains { isLocked($0) }
     }
 
     // MARK: Persistence helpers
@@ -328,28 +394,6 @@ final class AlarmEngine: ObservableObject {
 
     private func save(_ v: [FireEvent], _ key: String) {
         d.set(try? JSONEncoder().encode(v), forKey: key)
-    }
-}
-
-/// Smart wake estimate. Without a sensor that measures sleep stages, this uses ~90 minute
-/// sleep cycles counted from when you started sleep tracking. It is an estimate, not a measurement.
-enum SmartWake {
-    static let fallAsleepMinutes: Double = 15
-    static let cycleMinutes: Double = 90
-
-    static func suggestedTime(sleepStart: Date, alarm: Date, windowMinutes: Int) -> Date? {
-        let windowStart = alarm.addingTimeInterval(-Double(windowMinutes) * 60)
-        guard windowStart > sleepStart else { return nil }
-        let asleep = sleepStart.addingTimeInterval(fallAsleepMinutes * 60)
-        var best: Date?
-        var t = asleep
-        while t < alarm {
-            if t >= windowStart { best = t }
-            t = t.addingTimeInterval(cycleMinutes * 60)
-        }
-        // Only ring early if a cycle ends inside the window, and not within 3 minutes of the real alarm.
-        guard let b = best, alarm.timeIntervalSince(b) > 180 else { return nil }
-        return b
     }
 }
 

@@ -35,7 +35,7 @@ enum SleepReminders {
     }
 }
 
-/// Version 3 exports alarm settings only. Older files can still be restored.
+/// Versions 3 and 4 export alarm settings only. Older files can still be restored.
 struct BackupFile: Codable {
     struct A: Codable {
         var id: UUID; var hour: Int; var minute: Int; var label: String; var isEnabled: Bool
@@ -43,6 +43,8 @@ struct BackupFile: Codable {
         var gradualSeconds: Int; var vibrate: Bool; var snoozeEnabled: Bool; var snoozeMinutes: Int
         var snoozeLimit: Int; var missions: [MissionConfig]; var smartWakeEnabled: Bool
         var smartWindowMinutes: Int; var createdAt: Date
+        // Added in version 4. Missing in older files.
+        var wakeCheckMinutes: Int?; var autoStopMinutes: Int?; var extraLoud: Bool?; var sortIndex: Int?
     }
     struct W: Codable {
         var id: UUID; var alarmID: UUID?; var label: String; var scheduledAt: Date; var dismissedAt: Date?
@@ -52,7 +54,7 @@ struct BackupFile: Codable {
 
     struct Listening: Codable { var id: UUID; var sound: String; var start: Date; var end: Date }
 
-    var version = 3
+    var version = 4
     var exportedAt = Date()
     var alarms: [A]
     var wakes: [W]
@@ -84,12 +86,14 @@ enum BackupService {
         let ctx = Persistence.context
         let alarms = try ctx.fetch(FetchDescriptor<Alarm>())
         let file = BackupFile(
-            alarms: alarms.map { BackupFile.A(id: $0.id, hour: $0.hour, minute: $0.minute, label: $0.label, isEnabled: $0.isEnabled,
+            alarms: alarms.filter { !$0.isQuick }.map { BackupFile.A(id: $0.id, hour: $0.hour, minute: $0.minute, label: $0.label, isEnabled: $0.isEnabled,
                                        repeatDays: $0.repeatDays, soundID: $0.soundID, volume: $0.volume,
                                        gradualVolume: $0.gradualVolume, gradualSeconds: $0.gradualSeconds, vibrate: $0.vibrate,
                                        snoozeEnabled: $0.snoozeEnabled, snoozeMinutes: $0.snoozeMinutes, snoozeLimit: $0.snoozeLimit,
                                        missions: $0.missions.map(redact), smartWakeEnabled: $0.smartWakeEnabled,
-                                       smartWindowMinutes: $0.smartWindowMinutes, createdAt: $0.createdAt) },
+                                       smartWindowMinutes: $0.smartWindowMinutes, createdAt: $0.createdAt,
+                                       wakeCheckMinutes: $0.wakeCheckMinutes, autoStopMinutes: $0.autoStopMinutes,
+                                       extraLoud: $0.extraLoud, sortIndex: $0.sortIndex) },
             wakes: [], sleep: [], listening: nil)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -107,12 +111,13 @@ enum BackupService {
         dec.dateDecodingStrategy = .iso8601
         let file = try dec.decode(BackupFile.self, from: Data(contentsOf: url))
         let ctx = Persistence.context
-        guard (1...3).contains(file.version), Set(file.alarms.map(\.id)).count == file.alarms.count,
+        guard (1...4).contains(file.version), Set(file.alarms.map(\.id)).count == file.alarms.count,
               file.alarms.allSatisfy({ alarm in
                   (0...23).contains(alarm.hour) && (0...59).contains(alarm.minute)
                     && alarm.repeatDays.allSatisfy { (1...7).contains($0) }
                     && (0...1).contains(alarm.volume) && (1...1440).contains(alarm.snoozeMinutes)
                     && (0...1440).contains(alarm.smartWindowMinutes)
+                    && (0...1440).contains(alarm.wakeCheckMinutes ?? 0) && (0...1440).contains(alarm.autoStopMinutes ?? 0)
                     && alarm.missions.allSatisfy { $0.type.countRange.contains($0.count) }
               }) else { throw CocoaError(.fileReadCorruptFile) }
         let haveA = Set(((try? ctx.fetch(FetchDescriptor<Alarm>())) ?? []).map(\.id))
@@ -133,6 +138,8 @@ enum BackupService {
             }
             if !a.missions.allSatisfy(\.isReady) { a.isEnabled = false }
             a.smartWakeEnabled = b.smartWakeEnabled; a.smartWindowMinutes = b.smartWindowMinutes; a.createdAt = b.createdAt
+            a.wakeCheckMinutes = b.wakeCheckMinutes ?? 0; a.autoStopMinutes = b.autoStopMinutes ?? 0
+            a.extraLoud = b.extraLoud ?? false; a.sortIndex = b.sortIndex ?? 0
             ctx.insert(a); n += 1
         }
         for w in file.wakes where !haveW.contains(w.id) {
@@ -176,7 +183,9 @@ enum BackupService {
         try ctx.delete(model: Alarm.self)
         try ctx.delete(model: WakeRecord.self)
         try ctx.delete(model: SleepSession.self)
+        try NightClips.deleteEverything()
         try ctx.save()
+        WakeCheckCenter.shared.reset()
         AlarmEngine.shared.clearForDeletion()
         if let bundle = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundle)

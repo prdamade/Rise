@@ -244,7 +244,7 @@ struct PhotoMissionView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.filled)
             .disabled(checking || reference == nil)
             .padding(.horizontal)
             Spacer()

@@ -20,6 +20,10 @@ struct SettingsView: View {
     @AppStorage(Keys.reduceMotion) private var reduceMotion = false
     @AppStorage(Keys.largeMissionText) private var largeText = false
     @AppStorage(Keys.missionEscape) private var escape = true
+    @AppStorage(Keys.missionVolume) private var missionVolume = 0.25
+    @AppStorage(Keys.editLock) private var editLock = 0
+    @AppStorage(Keys.recordSnoring) private var recordSnoring = false
+    @AppStorage(Keys.clipDays) private var clipDays = 7
 
     @State private var exportURL: URL?
     @State private var importing = false
@@ -97,6 +101,7 @@ struct SettingsView: View {
 
                 Section("New alarm defaults") {
                     Picker("Sound", selection: $defaultSound) {
+                        Text("Surprise me").tag(SoundChoice.random)
                         ForEach(SoundLibrary.all) { Text($0.name).tag($0.id) }
                     }
                     Picker("Snooze length", selection: $defaultSnooze) {
@@ -108,7 +113,17 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Edit lock", selection: $editLock) {
+                        ForEach(EditLock.choices, id: \.self) { Text($0 == 0 ? "Off" : ($0 < 60 ? "\($0) min before" : "\($0 / 60) hr before")).tag($0) }
+                    }
+                    .disabled(engine.anyLocked)
+                } footer: {
+                    Text(engine.anyLocked ? "Locked until your next alarm is done." : "Stops you from switching off or changing an alarm with a mission this close to its time.")
+                }
+
+                Section {
                     Toggle("Vacation mode", isOn: vacationOn)
+                        .disabled(!vacationOn.wrappedValue && engine.anyLocked)
                     if vacationOn.wrappedValue {
                         DatePicker("Resume alarms on", selection: vacationDate, in: Date()..., displayedComponents: .date)
                     }
@@ -117,16 +132,28 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Alarm during missions", selection: $missionVolume) {
+                        Text("Muted").tag(0.0)
+                        Text("Quiet").tag(0.25)
+                        Text("Half").tag(0.5)
+                        Text("Full volume").tag(1.0)
+                    }
                     Toggle("Haptic feedback", isOn: $haptics)
                     Toggle("Reduce motion on alarm screen", isOn: $reduceMotion)
                     Toggle("Larger mission text", isOn: $largeText)
                     Toggle("Backup mission after 2 minutes", isOn: $escape)
                 } header: { Text("Accessibility & missions") } footer: {
-                    Text("Choose movement only where it is safe. During a mission, use Stop for safety to end the alarm. The backup option offers math if a sensor mission stalls.")
+                    Text("Choose movement only where it is safe. During a mission, hold the stop button for 10 seconds to end the alarm. The backup option offers math if a sensor mission stalls.")
                 }
 
                 Section("Sleep") {
                     NavigationLink { SleepScheduleView() } label: { Label("Sleep schedule & reminders", systemImage: "bed.double") }
+                    Toggle("Listen for snoring", isOn: $recordSnoring)
+                    if recordSnoring {
+                        Picker("Delete clips after", selection: $clipDays) {
+                            ForEach([1, 3, 7, 30], id: \.self) { Text("\($0) day\($0 == 1 ? "" : "s")").tag($0) }
+                        }
+                    }
                 }
 
                 Section {
@@ -185,21 +212,21 @@ struct SettingsView: View {
                     }
                 }
             } message: {
-                Text("This removes alarms, history, settings, imported sounds, saved photos and codes. Apple Health records, original files, provider logs and shared copies are separate. This cannot be undone.")
+                Text("This removes alarms, history, settings, imported sounds, snoring clips, saved photos and codes. Apple Health records, original files, provider logs and shared copies are separate. This cannot be undone.")
             }
         }
     }
 
     private var reliabilitySection: some View {
         Section {
-            Text("Test alarms and use a backup for important events. Only the next few occurrences are scheduled. Reopen Wake regularly.")
+            Text("Test alarms and use a backup for important events. Repeating alarms keep ringing on their own, but mission reminders are only booked for the next one. Open Wake now and then.")
                 .font(.footnote).foregroundStyle(.secondary)
             LabeledContent("Alarm engine", value: engine.backend == .alarmKit ? "System alarms" : "Notifications")
             if engine.backend == .notifications {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(engine.alarmKitSupported ? "System alarms are off" : "System alarms need iOS 26",
                           systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.warningText)
                         .font(.subheadline.weight(.semibold))
                     Text("Notification alarms can't ring in Silent mode or through Focus, and each alert plays at most 30 seconds. Wake repeats the alert every 30 seconds for 3 minutes. Keep your ringer on and allow Time Sensitive notifications.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -211,11 +238,11 @@ struct SettingsView: View {
                     Button("Open iOS Settings") { open(UIApplication.openSettingsURLString) }
                 }
             } else {
-                Text("System alarms can sound in Silent mode and Focus. Open Wake from the alert to start a mission. Leaving a mission can schedule a follow-up alert.")
+                Text("System alarms can sound in Silent mode and Focus. A side or volume button silences the alert, so an alarm with a mission rings again after 3, 7 and 12 minutes until you finish it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if let e = engine.lastError {
-                Text("Last scheduling error: \(e)").font(.caption).foregroundStyle(.red)
+                Text("Last scheduling error: \(e)").font(.caption).foregroundStyle(Color.dangerText)
             }
         } header: {
             Text("Alarm reliability")
@@ -234,7 +261,7 @@ struct SettingsView: View {
             Button(role: .destructive) { confirmWipe = true } label: { Label("Delete all data", systemImage: "trash") }
             if let m = dataMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text("Privacy & data") } footer: {
-            Text("Alarm exports are readable JSON, including labels and sound names. History, sleep, photos, codes and audio files are omitted. After restoring, register photo and code missions again and check your sounds before enabling alarms. Older backups may contain sensitive data.")
+            Text("Alarm exports are readable JSON, including labels and sound names. History, sleep, snoring clips, photos, codes and audio files are omitted. After restoring, register photo and code missions again and check your sounds before enabling alarms. Older backups may contain sensitive data.")
         }
     }
 

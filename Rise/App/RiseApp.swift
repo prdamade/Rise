@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        WakeCheckCenter.registerActions()
         Task { @MainActor in
             try? BackupService.clearExports()
             _ = MissionPhotos.dir
@@ -50,6 +51,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.actionIdentifier == WakeCheckCenter.confirmAction {
+            // Finish cancelling the next ring before iOS suspends the app again.
+            Task { @MainActor in
+                await WakeCheckCenter.shared.confirm()
+                completionHandler()
+            }
+            return
+        }
         let info = response.notification.request.content.userInfo
         if let e = info["eventID"] as? String, let a = info["alarmID"] as? String {
             Task { @MainActor in AppRouter.shared.handleFired(eventID: e, alarmID: a) }
@@ -60,6 +69,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
 struct RootView: View {
     @EnvironmentObject private var router: AppRouter
+    @ObservedObject private var check = WakeCheckCenter.shared
     @Environment(\.scenePhase) private var phase
     @AppStorage(Keys.appearance) private var appearance = 0
     @AppStorage(Keys.accent) private var accent = AccentTheme.sunrise.rawValue
@@ -91,11 +101,18 @@ struct RootView: View {
         }
         .tint(tint)
         .preferredColorScheme(scheme)
-        .fullScreenCover(item: $router.ringing) { session in
-            RingingView(session: session)
-                .tint(tint)
-                .preferredColorScheme(.dark)
-                .interactiveDismissDisabled()
+        // One cover for everything that must not be missed, so a check can turn into a ring without closing first.
+        .fullScreenCover(isPresented: Binding(get: { router.ringing != nil || check.asking != nil }, set: { _ in })) {
+            ZStack {
+                if let session = router.ringing, !(router.showingSummary && check.asking != nil) {
+                    RingingView(session: session).id(session.id)
+                } else if let question = check.asking {
+                    WakeCheckView(check: question)
+                }
+            }
+            .tint(tint)
+            .preferredColorScheme(.dark)
+            .interactiveDismissDisabled()
         }
         .sheet(isPresented: Binding(get: { !onboarded }, set: { if !$0 { onboarded = true } })) {
             OnboardingView { onboarded = true }
@@ -110,6 +127,7 @@ struct RootView: View {
                     router.checkPendingRings()
                 }
                 WeatherService.shared.refresh()
+                Task { await SnoreAnalyzer.shared.run() }
             }
         }
     }
@@ -147,8 +165,7 @@ struct OnboardingView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.roundedRectangle(radius: 18))
+            .buttonStyle(.filled)
             .padding()
             .disabled(requesting)
             if page == 2 { Button("Set up later", action: onDone).disabled(requesting).padding(.bottom) }
