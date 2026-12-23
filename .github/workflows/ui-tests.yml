@@ -56,7 +56,7 @@ jobs:
           args=(); for t in "${@:2}"; do args+=("-only-testing:RiseUITests/$t"); done
           xcodebuild test-without-building -project RiseUITests.xcodeproj -scheme RiseUITests -destination "id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/tests" -resultBundlePath "$RUNNER_TEMP/results/$1.xcresult" "${args[@]}" 2>&1 \
-            | tee "$RUNNER_TEMP/$1.txt" | grep -vE "^\s+t = |^$" | tail -n 400
+            | tee "$RUNNER_TEMP/$1.txt" | grep -vE "^\s+t = |^$"
           S
           mkdir -p "$RUNNER_TEMP/results"
           xcrun simctl install "$UDID" "$RUNNER_TEMP/old/Build/Products/Debug-iphonesimulator/Rise.app"
@@ -70,12 +70,32 @@ jobs:
 
       - name: Real rings, safety hold, wake-up check and follow-ups
         if: success() || failure()
-        run: bash "$RUNNER_TEMP/flows.sh" rings C_Rings
+        run: |
+          failed=0
+          # A fresh install each time, so one test's alarm never rings into the next.
+          for t in testRingAndSafetyHold testWakeUpCheck testFollowUpWhenAppNeverOpens; do
+            xcrun simctl uninstall "$UDID" com.rise.alarm
+            xcrun simctl install "$UDID" "$RUNNER_TEMP/new/Build/Products/Debug-iphonesimulator/Rise.app"
+            bash "$RUNNER_TEMP/flows.sh" "$t" "C_Rings/$t" || failed=1
+          done
+          exit $failed
 
       - name: Crash reports
-        if: failure()
+        if: always()
         run: |
-          for f in ~/Library/Logs/DiagnosticReports/Rise*.ips; do [ -f "$f" ] && { echo "== $f"; head -c 6000 "$f"; }; done; true
+          ls -la ~/Library/Logs/DiagnosticReports | tail -20
+          python3 - <<'P'
+          import glob,json,os
+          for f in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*.ips')))[-6:]:
+              body=open(f).read().split('\n',1)[1]
+              try: d=json.loads(body)
+              except Exception as e: print(f,e); continue
+              print('==',os.path.basename(f),d.get('captureTime'),d.get('exception'),d.get('termination'),d.get('asi'))
+              images=d.get('usedImages',[])
+              for t in d.get('threads',[]):
+                  if t.get('triggered'):
+                      for x in t['frames'][:30]: print('   ',images[x['imageIndex']].get('name'),x.get('symbol'),x.get('sourceFile',''),x.get('sourceLine',''))
+          P
 
       - uses: actions/upload-artifact@v4
         if: always()

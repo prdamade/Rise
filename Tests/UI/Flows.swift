@@ -17,8 +17,14 @@ class FlowCase: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         if let run = testRun, !run.hasSucceeded {
-            print("---- APP ----\n\(app.exists ? app.debugDescription : "not running")\n---- SPRINGBOARD ----\n\(springboard.debugDescription.prefix(6000))")
+            print("---- APP state \(app.state.rawValue) ----\n\(app.exists ? outline(app) : "not running")\n---- SPRINGBOARD ----\n\(outline(springboard))")
         }
+    }
+
+    /// Only the lines that say something.
+    func outline(_ element: XCUIElement) -> String {
+        element.debugDescription.split(separator: "\n").filter { $0.contains("label: '") || $0.contains("Alert") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.prefix(70).joined(separator: "\n")
     }
 
     func item(_ text: String) -> XCUIElement {
@@ -220,7 +226,7 @@ final class C_Rings: FlowCase {
         let alert = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Quick alarm'")).firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 100), "main alert on the Home Screen")
         let first = Date()
-        print("MAIN ALERT: \(alert.debugDescription.prefix(1500))")
+        print("MAIN ALERT:\n\(outline(springboard))")
         alert.swipeUp()
         sleep(8)
         if alert.exists { throw XCTSkip("This simulator keeps the alert on screen, so the silent case cannot be checked here") }
