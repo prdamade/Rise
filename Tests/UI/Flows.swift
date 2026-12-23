@@ -216,22 +216,68 @@ final class C_Rings: FlowCase {
     }
 
     /// F02-E1: the alert is thrown away without opening the app. The follow-up must ring about 3 minutes later.
+    /// The alert is swiped by position: reading the Home Screen while an alarm sounds can restart it in the simulator.
     func testFollowUpWhenAppNeverOpens() throws {
         app.launch()
         allowAlarms()
         startQuick(minutes: "1 min", mission: "Math")
+        let ring = Date().addingTimeInterval(60)
         sleep(3)
         XCUIDevice.shared.press(.home)
         app.terminate()
-        let alert = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Quick alarm'")).firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 100), "main alert on the Home Screen")
-        let first = Date()
-        print("MAIN ALERT:\n\(outline(springboard))")
-        alert.swipeUp()
-        sleep(8)
-        if alert.exists { throw XCTSkip("This simulator keeps the alert on screen, so the silent case cannot be checked here") }
+        sleep(UInt32(max(1, ring.timeIntervalSinceNow + 8)))
+        shoot("main alert")
+        swipeAlertAway()
+        sleep(4)
+        shoot("after swiping")
         XCTAssertNotEqual(app.state, .runningForeground, "the app must stay closed")
-        XCTAssertTrue(alert.waitForExistence(timeout: 240), "follow-up alert")
-        print("FOLLOW-UP after \(Int(Date().timeIntervalSince(first))) seconds")
+        let quiet = !alertShows()
+        print("MAIN ALERT GONE: \(quiet)")
+        sleep(UInt32(max(1, ring.addingTimeInterval(188).timeIntervalSinceNow)))
+        shoot("follow-up")
+        XCTAssertTrue(alertShows(), "follow-up alert")
+        try XCTSkipUnless(quiet, "The first alert never left the screen, so this does not prove the follow-up")
+    }
+
+    private func alertShows() -> Bool {
+        springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Quick alarm'")).firstMatch
+            .waitForExistence(timeout: 15)
+    }
+
+    private func swipeAlertAway() {
+        let from = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
+        from.press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)))
+    }
+
+    private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+
+/// Runs against the previous release: does reading its alert restart the Home Screen too?
+final class D_Control: FlowCase {
+    func testOldVersionAlert() {
+        app.launch()
+        allowAlarms()
+        app.buttons["New alarm"].tap()
+        let when = Date().addingTimeInterval(110)
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US")
+        let wheels = app.datePickers.firstMatch.pickerWheels
+        see(wheels.firstMatch)
+        format.dateFormat = "h"; wheels.element(boundBy: 0).adjust(toPickerWheelValue: format.string(from: when))
+        format.dateFormat = "mm"; wheels.element(boundBy: 1).adjust(toPickerWheelValue: format.string(from: when))
+        format.dateFormat = "a"; wheels.element(boundBy: 2).adjust(toPickerWheelValue: format.string(from: when))
+        app.buttons["Every day"].tap()
+        app.buttons["Save"].tap()
+        sleep(3)
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        let alert = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Wake Up'")).firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 130), "old version's alert")
+        for _ in 0..<5 { _ = springboard.debugDescription; sleep(1) }
     }
 }
