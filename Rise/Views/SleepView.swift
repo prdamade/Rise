@@ -221,7 +221,7 @@ struct SleepView: View {
                         if sound == .train {
                             Toggle(isOn: $noise.trainHorn) {
                                 Text("Distant train horn")
-                                Text("Two soft calls about once a minute.").font(.caption)
+                                Text("Two soft calls about every \(Int(SleepMixer.hornInterval)) seconds.").font(.caption)
                             }
                         }
                     }

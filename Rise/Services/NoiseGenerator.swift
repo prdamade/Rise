@@ -390,10 +390,13 @@ final class SleepMixer: @unchecked Sendable {
         return sample < 0 ? -limited : limited
     }
 
-    // Two distant calls with a soft attack and a receding pitch, about once a minute.
+    /// Seconds from one pair of horn calls to the next. A pair lasts about 6 seconds.
+    static let hornInterval = 20.0
+
+    // Two distant calls with a soft attack and a receding pitch.
     private func horn() -> Float {
         hornTime += dt
-        if hornTime >= 56 { hornTime -= 56 }
+        if hornTime >= Self.hornInterval { hornTime -= Self.hornInterval }
         let t = hornTime - 0.65
         guard t >= 0 && t < 5.8 else { return 0 }
         func call(_ age: Double, _ length: Double) -> Double {

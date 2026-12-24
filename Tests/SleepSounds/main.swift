@@ -77,6 +77,19 @@ for rate in [44100, 48000] {
     for _ in 0..<rate { _ = live.next() }
     precondition(live.next() == 0)
 }
+do {
+    // The horn is the only difference between these two mixes, so what is left over shows when it sounds.
+    let rate = 44100, seconds = 60
+    let plain = renderMix(rate: rate, levels: [.train: 1], horn: false, seconds: seconds)
+    let train = renderMix(rate: rate, levels: [.train: 1], horn: true, seconds: seconds)
+    let sounding = (0..<seconds).map { s in
+        (s * rate..<(s + 1) * rate).contains { abs(train[$0] - plain[$0]) > 0.01 }
+    }
+    let starts = (0..<seconds).filter { sounding[$0] && ($0 == 0 || !sounding[$0 - 1]) && !($0 > 1 && sounding[$0 - 2]) }
+    print("Horn starts at seconds \(starts)")
+    precondition(starts.count == 3 && zip(starts, starts.dropFirst()).allSatisfy { $1 - $0 == Int(SleepMixer.hornInterval) })
+    precondition(sounding.filter { $0 }.count <= 24, "Leave quiet track between calls")
+}
 let overlap = RiseHistory(wakes: [], sleep: [], listening: [
     .init(start: middle, end: middle + 120, sound: "train"),
     .init(start: middle + 60, end: middle + 240, sound: "rain")
